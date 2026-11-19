@@ -137,6 +137,16 @@ def test_model_codes_and_years_are_names_not_numbers():
     assert _errors(motion_lint.lint(GOOD, data, [], 4.0)) == []
 
 
+def test_dates_in_the_source_line_are_not_figures():
+    # 2026-11 小鹏P7:自动出处末尾的采集月份「2026-11」被报成无来源数字
+    facts = [Fact(id="f_1", claim="702 Max 电池 74.9kWh", source_tool="t")]
+    for source in ("数据来源:媒体 | 口径:702 Max | 2026-11", "数据来源:官方 2025年8月",
+                   "截至 2025/8/12"):
+        assert _errors(motion_lint.lint(GOOD, {"source": source}, facts, 4.0)) == []
+    # 日期之外的数字照查
+    assert _errors(motion_lint.lint(GOOD, {"source": "2026-11 实测 99 公里"}, facts, 4.0))
+
+
 def test_bad_size_and_missing_blocks_are_errors():
     assert _errors(motion_lint.lint(GOOD, {}, [], 4.0, (640, 360)))
     assert any("合法片段" in e for e in _errors(motion_lint.lint("<div></div>", {}, [], 4.0)))

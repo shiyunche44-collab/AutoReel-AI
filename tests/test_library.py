@@ -132,6 +132,22 @@ def test_add_links_retries_failed(data_dir):
     assert Library.load("小米YU7").sources[0].status == "pending"
 
 
+def test_add_links_marks_official_site_videos(data_dir):
+    # 2026-11 小鹏P7:手动贴的官网 CDN 视频被记成第三方 web 源,开头结尾用不上,只能手改库
+    sites = {"xpeng": {"sites": ("xiaopeng.com",), "media": ()}}
+    lib_mod.add_links("小鹏P7", [
+        "https://xps02.xiaopeng.com/cms/material/video/2025/08-1/a.mp4",
+        "https://example.com/xiaopeng.com.mp4",
+        "https://www.bilibili.com/video/BV1xx411c7mD"], official_sites=sites)
+    by_url = {s.url: s for s in Library.load("小鹏P7").sources}
+    site = by_url["https://xps02.xiaopeng.com/cms/material/video/2025/08-1/a.mp4"]
+    assert site.official and site.platform == "site" and site.uploader == "官网"
+    assert site.added_by == "manual"
+    assert not by_url["https://example.com/xiaopeng.com.mp4"].official
+    assert by_url["https://www.bilibili.com/video/BV1xx411c7mD"].platform == "bilibili"
+    assert not by_url["https://www.bilibili.com/video/BV1xx411c7mD"].official
+
+
 def _write_lib(data_dir: Path, items: list[Item]) -> None:
     lib = Library(subject="小米YU7", items=items)
     lib.save()

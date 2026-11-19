@@ -286,6 +286,10 @@ NAME_KEYS = frozenset({"subject", "kicker", "scene"})
 #: 年款("2026款""2025 年")和型号代号(SU7、X5、V6s)里的数字是名字,不查(同脚本 lint)
 _YEAR_WORD_RE = re.compile(r"(?:19|20)\d{2}\s*(?:款|年)")
 _MODEL_CODE_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]{1,4}\d{1,2}(?![\d.])[A-Za-z]*")
+#: 日期(出处行自带的「2026-11」「2025年8月」「2025/8/12」)不是参数:自动生成的 source
+#: 末尾带采集月份,以前会被当成上屏数字报 error,只能在 sidecar 里手改出处
+_DATE_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?:-\d{1,2}(?:-\d{1,2})?|/\d{1,2}(?:/\d{1,2})?"
+                      r"|年\d{1,2}月(?:\d{1,2}日)?)(?!\d)")
 
 
 def _walk(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
@@ -317,7 +321,8 @@ def _numbers_of(value: Any, key: str) -> set[str]:
     if isinstance(value, str):
         if key in NAME_KEYS:
             return set()
-        text = _MODEL_CODE_RE.sub(" ", _YEAR_WORD_RE.sub(" ", YEAR_RE.sub(" ", value)))
+        text = _DATE_RE.sub(" ", value)
+        text = _MODEL_CODE_RE.sub(" ", _YEAR_WORD_RE.sub(" ", YEAR_RE.sub(" ", text)))
         return numbers_in(text)
     return set()
 

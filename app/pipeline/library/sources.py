@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ... import config
@@ -219,15 +219,36 @@ def _dedupe_hits(hits: Iterable[platform_video.PlatformHit]) -> list[platform_vi
     return list(seen.values())
 
 
-def add_links(subject: str, urls: Iterable[str]) -> list[str]:
-    """手动加链接。返回新加的地址。"""
+def official_site_url(url: str, official_sites: Mapping[str, Mapping[str, Sequence[str]]]) -> bool:
+    """地址在某个品牌官网的域名下(含子域名,如官网 CDN xps02.xiaopeng.com)。"""
+    host = platform_video.domain_of(url).split(":", 1)[0]
+    for spec in official_sites.values():
+        for site in (*spec.get("sites", ()), *spec.get("media", ())):
+            domain = str(site).split("/", 1)[0].lower()
+            if domain and (host == domain or host.endswith("." + domain)):
+                return True
+    return False
+
+
+def add_links(subject: str, urls: Iterable[str], *,
+              official_sites: Mapping[str, Mapping[str, Sequence[str]]] | None = None
+              ) -> list[str]:
+    """手动加链接。返回新加的地址。
+
+    `official_sites`(品类 profile 的同名字段)里的官网地址按官网源入库:official、
+    platform="site",和自动发现的官网视频同一口径(开头结尾能用、授权按官网推断)。"""
     lib = Library.load(subject)
     added: list[str] = []
     for url in urls:
         url = url.strip()
         if not url.startswith(("http://", "https://")):
             continue
-        if lib.add_source(Source(url=url, platform=platform_of(url), added_by="manual")):
+        if official_sites and official_site_url(url, official_sites):
+            src = Source(url=url, platform="site", uploader="官网", official=True,
+                         added_by="manual")
+        else:
+            src = Source(url=url, platform=platform_of(url), added_by="manual")
+        if lib.add_source(src):
             added.append(normalise_url(url))
         else:
             # 已有但失败过的,手动再加一次就重试

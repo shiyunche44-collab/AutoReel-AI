@@ -145,6 +145,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     a = sub.add_parser("add", help="手动加视频链接")
     a.add_argument("subject")
     a.add_argument("urls", nargs="+")
+    a.add_argument("--category", default="", help="品类 profile 名(认官网域名用)")
     ai = sub.add_parser("add-images", help="手动加图:图片地址、本地图片,或商品详情页链接")
     ai.add_argument("subject")
     ai.add_argument("refs", nargs="+")
@@ -194,7 +195,10 @@ def _cli(argv: Sequence[str] | None = None) -> int:
         return _backfill_cmd(args)
 
     if args.cmd == "add":
-        added = add_links(args.subject, args.urls)
+        from ...categories import default_category
+
+        sites = load_profile(args.category or default_category()).official_sites
+        added = add_links(args.subject, args.urls, official_sites=sites)
         print(f"新加 {len(added)} 个:" + ", ".join(added))
         return 0
     if args.cmd == "add-images":
