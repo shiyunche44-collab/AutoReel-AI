@@ -213,6 +213,8 @@ _MODEL_TOKEN = re.compile(
     rf"[A-Za-z]+\d+[A-Za-z0-9]*"
     rf"|[{_CJK}]\d+(?![\d.\-~/{_UNIT_AFTER}]|{_UNIT_LATIN})[A-Za-z]?(?![\d.{_UNIT_AFTER}])",
     re.IGNORECASE)
+#: 汉字开头的疑似车型名里,数字连同后面整段字母(820Max、702Max)
+_DIGIT_RUN = re.compile(r"\d+[A-Za-z]+")
 #: 这些字后面跟数字是量词 / 序数(第2期、近3年),不是车型名
 _NOT_MODEL_LEAD = set("第近前后约超共每仅只含满上下去今这那")
 
@@ -220,11 +222,18 @@ _NOT_MODEL_LEAD = set("第近前后约超共每仅只含满上下去今这那")
 def unknown_models(text: str, known: str) -> list[str]:
     """标题里出现、但车型名 / 脚本 / 事实里都没有的疑似车型名(单车片标题凭空拉进一个对手车型)。"""
     pool = re.sub(r"\s+", "", known or "").lower()
+    compact = re.sub(r"\s+", "", text or "")
     out: list[str] = []
-    for m in _MODEL_TOKEN.finditer(re.sub(r"\s+", "", text or "")):
+    for m in _MODEL_TOKEN.finditer(compact):
         tok = m.group()
         if tok[0] in _NOT_MODEL_LEAD and not tok[0].isascii() or tok.lower() in pool:
             continue
+        if not tok[0].isascii():
+            # 汉字+数字只吞一个字母:「的820 Max」会被截成「的820M」。数字后面接的是版本名
+            # (820 Max / 702 Max),按整段「820Max」去脚本和事实里找,找得到就不是凭空的车型
+            run = _DIGIT_RUN.match(compact, m.start() + 1)
+            if run and run.group().lower() in pool:
+                continue
         out.append(tok)
     return out
 

@@ -357,3 +357,14 @@ def test_title_figures_must_be_spoken():
     probs = pk.check_title("小米YU7补能15分钟", ALLOWED, spoken={"2335"})
     assert any("片里没说" in p for p in probs)
     assert not pk.check_title("小米YU7补能15分钟", ALLOWED, spoken={"15"})
+
+
+def test_trim_name_after_a_hanzi_is_not_an_unknown_model():
+    # 汉字+数字只吞一个字母:「的820 Max」曾被截成「的820M」,整条合格标题被换成模板(2026-11 小鹏P7)
+    known = "小鹏P7 702 Max 820 Max 22.38万元"
+    assert not pk.unknown_models("小鹏P7怎么选:22.38万的820 Max,零百5.4秒", known)
+    assert not pk.unknown_models("小鹏P7入门款不如820 Max", known)
+    # 脚本里没有的版本名照样拦
+    assert pk.unknown_models("小鹏P7入门款不如650 Max", known) == ["如650M"]
+    # 汉字+数字的真车型名不受影响
+    assert pk.unknown_models("小鹏P7,和钛7比怎么样?", known) == ["钛7"]
