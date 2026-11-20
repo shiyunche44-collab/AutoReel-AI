@@ -442,7 +442,18 @@ def _motion_beat(pid: str, beat: int) -> dict[str, Any]:
         data.update(motion.project_scene_data(path))
     return {"row": row, "spec": spec, "overlay": overlay, "data": data, "path": path,
             "side": path.with_suffix(".json"), "size": aspect.frame_size(row),
-            "seconds": max(0.5, float(spec.duration)), "facts": orchestrator._facts(pid)}
+            "seconds": _beat_seconds(spec, row), "facts": orchestrator._facts(pid)}
+
+
+def _beat_seconds(spec: Any, row: dict[str, Any]) -> float:
+    """拍长。配音前(门禁 A 写动画时)还没测出来,按旁白字数和这个画幅的实测语速估。"""
+    if float(spec.duration or 0) > 0:
+        return max(0.5, float(spec.duration))
+    from ..pipeline import aspect
+    from ..pipeline.script_gen.fit import LANDSCAPE_CHARS_PER_SECOND, PORTRAIT_CHARS_PER_SECOND
+
+    cps = PORTRAIT_CHARS_PER_SECOND if aspect.is_portrait(row) else LANDSCAPE_CHARS_PER_SECOND
+    return max(0.5, round(len(spec.narration_zh or "") / cps, 2))
 
 
 def _motion_lint(m: dict[str, Any]) -> list[dict[str, str]]:
