@@ -632,7 +632,7 @@ def stats(now: float | None = None, days: int = 7) -> dict[str, Any]:
 
 
 def run() -> str:
-    from ..pipeline import orchestrator
+    from .. import team
 
     now = time.time()
     parts = []
@@ -646,7 +646,7 @@ def run() -> str:
     if blocked:
         raise Skip("抖音登录失效,等你去分发台重新扫码" + (";" + idle if idle else ""))
     try:
-        got = collect(now, llm=orchestrator._llm())
+        got = collect(now, llm=team.text_llm())
         if got["added"]:
             parts.append(f"{got['checked']} 条作品有新评论,新增 {got['added']} 条评论")
         if got.get("missed"):

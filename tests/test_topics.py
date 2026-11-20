@@ -81,40 +81,6 @@ def test_accepts_objects_with_to_dict():
     assert "小米YU7" in topics.format_trends([Item(TRENDS[0])])
 
 
-def test_api_topics(monkeypatch):
-    import sys
-    import types
-
-    from fastapi.testclient import TestClient
-
-    from app import main
-    from app.pipeline import orchestrator
-
-    fake = types.ModuleType("app.providers.trends")
-    calls = []
-
-    def collect(*, spec=None, brands=()):
-        calls.append(spec.rank)
-        return TRENDS, {"douyin": "接口变了"}
-
-    fake.collect = collect
-    monkeypatch.setitem(sys.modules, "app.providers.trends", fake)
-    import app.providers as providers_pkg
-    monkeypatch.setattr(providers_pkg, "trends", fake, raising=False)
-    monkeypatch.setattr(orchestrator, "_llm", lambda: _LLM([_t("小米YU7", "月销破 3 万背后")]))
-    monkeypatch.setattr(main, "_TOPICS_CACHE", {})
-
-    client = TestClient(main.app)
-    body = client.get("/api/topics?category=auto_long").json()
-    assert body["topics"][0]["subject"] == "小米YU7"
-    assert body["trends"] == TRENDS
-    assert body["errors"] == {"douyin": "接口变了"}
-    client.get("/api/topics?category=auto_long")
-    assert len(calls) == 1                      # 命中缓存
-    client.get("/api/topics?category=auto_long&refresh=1")
-    assert len(calls) == 2
-
-
 def test_compliance_and_evidence():
     profile = load_profile("auto_long")
     llm = _LLM([

@@ -11,7 +11,6 @@ import httpx
 import pytest
 
 from app.llm import deepseek as ds
-from app.llm.ark import ArkProvider
 from app.llm.base import LLMError, LLMOutputInvalid, LLMTruncated, extract_json
 
 TRUNCATED = ('{\n  "title": "t",\n  "segments": [\n    {"section": "a", "text": "x", '
@@ -83,15 +82,11 @@ def test_other_failures_still_retry(client):
 
 
 def test_max_tokens_sent_only_when_set(client, monkeypatch):
-    client.replies = [_reply("{}"), _reply("{}"), _reply("{}")]
+    client.replies = [_reply("{}"), _reply("{}")]
     ds.DeepSeekProvider(api_key="k", base_url="http://x", model="m").chat("s", "u")
     assert "max_tokens" not in client.sent[0]
 
-    monkeypatch.setattr(ds.config, "ARK_SCRIPT_MAX_TOKENS", 16000)
-    ArkProvider(api_key="k", base_url="http://x", model="m", thinking="enabled").chat("s", "u")
+    llm = ds.DeepSeekProvider(api_key="k", base_url="http://x", model="m")
+    llm.max_tokens = 16000
+    llm.chat("s", "u")
     assert client.sent[1]["max_tokens"] == 16000
-    assert client.sent[1]["thinking"] == {"type": "enabled"}
-
-    monkeypatch.setattr(ds.config, "ARK_SCRIPT_MAX_TOKENS", 0)
-    ArkProvider(api_key="k", base_url="http://x", model="m").chat("s", "u")
-    assert "max_tokens" not in client.sent[2]

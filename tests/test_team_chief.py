@@ -95,10 +95,10 @@ def test_llm_switch_off(fresh_db, monkeypatch):
 
 
 def test_run_stores_brief_and_view_shows_it(fresh_db, monkeypatch):
-    from app.pipeline import orchestrator
+    from app import team
     from app.team import Skip, chief
 
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
+    monkeypatch.setattr(team, "text_llm", lambda: None)
     with pytest.raises(Skip):  # 没事 → 不占团队动态,但简报照存
         chief.run()
     assert chief.view()["brief"]["text"]

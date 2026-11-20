@@ -37,39 +37,29 @@ class State(str, Enum):  # noqa: UP042 - 换 StrEnum 会改 format() 行为,状�
 #: 状态的种类
 AUTO, GATE, PAUSED, TERMINAL = "auto", "gate", "paused", "terminal"
 
-#: 自动态归哪条调度通道(见 `app/scheduler.py`)
-#: - 渲染:ffmpeg + 概念动画的 Chrome,内存是硬约束(`PIPELINE_CONCURRENCY` 路)
-#: - 备料:事实 / 写稿 / 分镜,等 LLM 和网络为主(`PREP_CONCURRENCY` 路)
-RENDER_LANE, PREP_LANE = "render", "prep"
-
-
 @dataclass(frozen=True)
 class StateSpec:
-    """一个状态的全部"调度属性",集中在一处声明。
+    """一个状态的推进属性,集中在一处声明。
 
-    以前这些信息散在四个地方:`TRANSITIONS`、调度器的 `AUTO_ADVANCE_STATES` /
-    `RENDER_STATES` / `PREP_STATES`、`next_auto_state` 里的顺序表、编排器的 if 链。
-    新增状态漏改其中一处就是"静静卡住"。现在调度器、编排器和测试都从 `SPECS` 推导,
-    模块加载时 `_validate()` 自检,声明不自洽直接起不来。
+    自动态由 CLI `step` 一步步推进(Claude Code 会话驱动),门禁态等用户在对话里同意。
+    编排器和测试都从 `SPECS` 推导,模块加载时 `_validate()` 自检,声明不自洽直接起不来。
     """
 
     kind: str
-    #: 自动态归哪条通道;非自动态为 None
-    lane: str | None = None
     #: 这一步成功后去哪(自动态和门禁态必填)
     next: State | None = None
 
 
 SPECS: dict[State, StateSpec] = {
-    State.DRAFT_INTENT: StateSpec(AUTO, PREP_LANE, State.FACTS_RESOLVED),
-    State.FACTS_RESOLVED: StateSpec(AUTO, PREP_LANE, State.SCRIPT_READY),
-    State.SCRIPT_READY: StateSpec(AUTO, PREP_LANE, State.STORYBOARD_READY),
-    State.STORYBOARD_READY: StateSpec(AUTO, PREP_LANE, State.GATE_A),
-    State.GATE_A: StateSpec(GATE, None, State.ASSETS_READY),
-    State.ASSETS_READY: StateSpec(AUTO, PREP_LANE, State.DRAFT_RENDERING),
-    State.DRAFT_RENDERING: StateSpec(AUTO, RENDER_LANE, State.GATE_B),
-    State.GATE_B: StateSpec(GATE, None, State.COMPOSING),
-    State.COMPOSING: StateSpec(AUTO, RENDER_LANE, State.DONE),
+    State.DRAFT_INTENT: StateSpec(AUTO, State.FACTS_RESOLVED),
+    State.FACTS_RESOLVED: StateSpec(AUTO, State.SCRIPT_READY),
+    State.SCRIPT_READY: StateSpec(AUTO, State.STORYBOARD_READY),
+    State.STORYBOARD_READY: StateSpec(AUTO, State.GATE_A),
+    State.GATE_A: StateSpec(GATE, State.ASSETS_READY),
+    State.ASSETS_READY: StateSpec(AUTO, State.DRAFT_RENDERING),
+    State.DRAFT_RENDERING: StateSpec(AUTO, State.GATE_B),
+    State.GATE_B: StateSpec(GATE, State.COMPOSING),
+    State.COMPOSING: StateSpec(AUTO, State.DONE),
     State.PAUSED_BUDGET: StateSpec(PAUSED),
     State.DONE: StateSpec(TERMINAL),
     State.FAILED: StateSpec(TERMINAL),
@@ -81,27 +71,16 @@ def _of_kind(kind: str) -> frozenset[State]:
     return frozenset(s for s, spec in SPECS.items() if spec.kind == kind)
 
 
-#: 终态:到达后调度器不再自动推进。
+#: 终态:到达后不再推进。
 TERMINAL_STATES = _of_kind(TERMINAL)
 
 #: 需要用户显式确认才能离开的状态。
 GATE_STATES = _of_kind(GATE)
 
-#: 调度器负责推进的状态(人不该手动推)。
+#: `step` 自动推进的状态(不用等人)。
 AUTO_STATES = _of_kind(AUTO)
 
 
-def lane_of(state: State | str) -> str | None:
-    """这个状态归哪条调度通道;不自动推进的状态(门禁、终态、配额暂停)返回 None。"""
-    try:
-        return SPECS[State(state)].lane
-    except (ValueError, KeyError):
-        return None
-
-
-def is_auto(state: State | str) -> bool:
-    """是否由后台调度器推进。"""
-    return lane_of(state) is not None
 
 #: 允许的状态转移。任何未列出的转移都会被 state.can_transition() 拒绝。
 TRANSITIONS: dict[State, set[State]] = {
@@ -184,10 +163,6 @@ def _validate() -> None:
         if spec is None:
             problems.append(f"{state} 没有声明")
             continue
-        if spec.kind == AUTO and spec.lane not in (RENDER_LANE, PREP_LANE):
-            problems.append(f"{state} 是自动态但没归通道")
-        if spec.kind != AUTO and spec.lane is not None:
-            problems.append(f"{state} 不是自动态却归了通道 {spec.lane}")
         if spec.kind in (AUTO, GATE):
             if spec.next is None:
                 problems.append(f"{state} 没声明下一步")

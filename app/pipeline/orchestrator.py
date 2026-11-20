@@ -22,7 +22,6 @@ from typing import Any
 from .. import config, costs, db, degrade
 from ..categories import ProfileError, load_profile
 from ..llm import ledger
-from ..llm.deepseek import DeepSeekProvider
 from ..llm.handoff import ClaudeHandoff
 from ..models import GateRequest, ProjectCreate, ScriptSegment, ShotSpec
 from ..state import GATE_STATES, TERMINAL_STATES, State, assert_transition, can_transition
@@ -60,14 +59,6 @@ class StateRaced(PipelineError):
 # --------------------------------------------------------------------------
 # 工具
 # --------------------------------------------------------------------------
-def _llm():
-    """取可用的 LLM(DeepSeek)。没配 Key 返回 None。"""
-    deepseek = DeepSeekProvider()
-    if deepseek.available():
-        return deepseek
-    return None
-
-
 def _project_llm(project_id: str) -> Any:
     """流水线的文字大脑:一律是 Claude Code 会话(请求落盘等回答,见 llm/handoff.py)。
 
@@ -632,9 +623,9 @@ def _stage_script_ready(c: _Ctx) -> dict[str, Any]:
     names = c.names
     llm = c.llm
     if names:
-        _start_library_many(project_id, names, profile, llm)
+        _start_library_many(project_id, names, profile)
     else:
-        _start_library(project_id, subject, profile, llm)
+        _start_library(project_id, subject, profile)
     segments = _script(project_id)
     facts = _facts(project_id)
     log: list[dict] = []
@@ -867,7 +858,7 @@ STAGES: dict[State, Any] = {
 }
 
 
-def _start_library(project_id: str, subject: str, profile, llm=None, **kwargs) -> None:
+def _start_library(project_id: str, subject: str, profile, **kwargs) -> None:
     """后台增量构建这个主体的素材池(见 `library.py`)。所有品类都建:平台搜片 +
     profile 声明的静图来源,官方渠道配置只是额外补充。已经在建就什么都不做。
     失败只记事件,不影响主流程。
@@ -900,7 +891,7 @@ def _start_library(project_id: str, subject: str, profile, llm=None, **kwargs) -
         db.add_event(project_id, "assets", reason=f"素材池构建启动失败:{exc}")
 
 
-def _start_library_many(project_id: str, names: list[str], profile, llm=None, **kwargs) -> None:
+def _start_library_many(project_id: str, names: list[str], profile, **kwargs) -> None:
     """横评:车单上每台车一个轻量素材池,每台车一个后台任务(见 `library.build_many_async`)。"""
     if not config.USE_LIBRARY:
         return
@@ -931,9 +922,9 @@ def _resume_orphan_pools(project_id: str, names: list[str], profile) -> None:
         return
     db.write_json(project_id, "pool_resumed.json", sorted(done | set(orphans)))
     if len(names) > 1:
-        _start_library_many(project_id, orphans, profile, _llm())
+        _start_library_many(project_id, orphans, profile)
     else:
-        _start_library(project_id, orphans[0], profile, _llm())
+        _start_library(project_id, orphans[0], profile)
     if any(library.is_building(n) for n in orphans):
         db.write_json(project_id, "beats_waiting.json", {})
         db.add_event(project_id, "assets",
@@ -952,9 +943,9 @@ def rebuild_library(project_id: str) -> dict[str, Any]:
     if any(library.is_building(n) for n in targets):
         return {"started": False, "reason": "素材池正在构建"}
     if names:
-        _start_library_many(project_id, names, profile, _llm(), rediscover=True)
+        _start_library_many(project_id, names, profile, rediscover=True)
     else:
-        _start_library(project_id, project["subject"], profile, _llm(), rediscover=True)
+        _start_library(project_id, project["subject"], profile, rediscover=True)
     return {"started": any(library.is_building(n) for n in targets)}
 
 
@@ -1080,7 +1071,7 @@ def flag_beats(project_id: str, idxs: Sequence[int], flagged: bool = True) -> li
 def rerender_beats(project_id: str, idxs: Sequence[int]) -> dict[str, Any]:
     """门禁 B「重拍所选」:只把这几拍换一组背景重渲,其余拍不动,渲完自己回到门禁 B。
 
-    顺序不能反:`DRAFT_RENDERING` 在 `AUTO_ADVANCE_STATES` 里,**先**切状态调度器就会抢着渲
+    顺序不能反:`DRAFT_RENDERING` 是自动态,**先**切状态,并发的 `step` 就会抢着渲
     还没置 pending 的拍。所以先逐拍置 pending、清标记,**最后**一次切状态。"""
     with locks.require_project_lock(project_id):
         idxs = _gate_b_beats(project_id, idxs)

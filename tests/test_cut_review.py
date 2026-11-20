@@ -45,11 +45,11 @@ def _stub(monkeypatch, tmp_path, sheet_verdicts, confirm_verdicts=(), tech=None)
 
     calls = []
 
-    def judge(urls, prompt, system, llm, errors, *, what="图", contexts=None, max_chars=1500):
+    def judge(urls, prompt, system, errors, *, what="图", contexts=None):
         calls.append((what, len(urls), list(contexts or [])))
         verdicts = list(sheet_verdicts if what == "联系表" else confirm_verdicts)
         verdicts = (verdicts + [None] * len(urls))[:len(urls)]
-        return verdicts, [""] * len(urls), {"llm": len(urls), "json": 0, "none": 0}
+        return verdicts, [""] * len(urls), {"json": len(urls), "none": 0}
 
     monkeypatch.setattr(cut_review, "extract_frames", frames)
     monkeypatch.setattr(cut_review, "grab_frame", grab)
@@ -66,7 +66,7 @@ def _stub(monkeypatch, tmp_path, sheet_verdicts, confirm_verdicts=(), tech=None)
 
 def test_clean_cut_passes(monkeypatch, tmp_path):
     video, calls = _stub(monkeypatch, tmp_path, [{"issues": []}, {"issues": []}])
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert rep["passed"] and not rep["inconclusive"] and not rep["issues"]
     assert len(rep["sheets"]) == 2
     assert "续航530公里" in calls[0][2][1]  # 第二张联系表带的是它那段时间的旁白
@@ -76,13 +76,13 @@ def test_watermark_needs_confirmation(monkeypatch, tmp_path):
     sheets = [{"issues": [{"kind": "watermark", "at": 3.5, "detail": "右下角 AUTOHOME"}]},
               {"issues": []}]
     video, _ = _stub(monkeypatch, tmp_path, sheets, [{"confirmed": True, "detail": "有汽车之家字样"}])
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert not rep["passed"]
     assert rep["bad_ranges"] == [[2.0, 5.0]]
     assert "水印" in rep["summary"]
     # 复核说没有:不打回,只留给终审看
     video, _ = _stub(monkeypatch, tmp_path, sheets, [{"confirmed": False}])
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert rep["passed"] and rep["issues"] and not rep["issues"][0]["blocking"]
 
 
@@ -91,7 +91,7 @@ def test_screen_number_not_said_is_only_a_hint(monkeypatch, tmp_path):
                                                 {"at": 3.5, "value": "7.9"}]},
               {"issues": [{"kind": "plate", "at": 6.5, "detail": "粤B 可读"}]}]
     video, _ = _stub(monkeypatch, tmp_path, sheets)
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     kinds = [(i["kind"], i["at"]) for i in rep["issues"]]
     assert kinds == [("number_mismatch", 3.5), ("plate", 6.5)]
     assert rep["passed"] and "2 条提示" in rep["summary"]
@@ -100,11 +100,11 @@ def test_screen_number_not_said_is_only_a_hint(monkeypatch, tmp_path):
 def test_black_frames_block_and_missing_verdicts_are_inconclusive(monkeypatch, tmp_path):
     tech = {"lufs": -14.0, "true_peak": -2.0, "black": [(4.0, 1.2)], "freeze": [(6.0, 5.0)]}
     video, _ = _stub(monkeypatch, tmp_path, [{"issues": []}, {"issues": []}], tech=tech)
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert not rep["passed"] and [i["detail"] for i in rep["issues"]] == ["黑场 1.2 秒"]
     # 视觉模型一张都没给结论:不能算通过,也不打回
     video, _ = _stub(monkeypatch, tmp_path, [None, None])
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert rep["inconclusive"] and rep["passed"] and rep["summary"].startswith("机审没看完")
 
 
@@ -115,7 +115,7 @@ def test_no_frames_is_inconclusive(monkeypatch, tmp_path):
         raise RuntimeError("抽帧失败,一帧都没有")
 
     monkeypatch.setattr(cut_review, "extract_frames", boom)
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5")
     assert rep["inconclusive"] and "抽帧失败" in rep["errors"][0]
 
 
@@ -136,7 +136,7 @@ def test_producer_sends_passed_cut_to_review(fresh_db, monkeypatch):
 
     monkeypatch.setattr(config, "TEAM_MACHINE_REVIEW", True)
     _plan(fresh_db)
-    monkeypatch.setattr(cut_review, "review_project", lambda pid, llm=None: {
+    monkeypatch.setattr(cut_review, "review_project", lambda pid: {
         "passed": True, "inconclusive": False, "summary": "机审通过", "issues": []})
     assert producer.sync(background=False) == 1
     item = fresh_db.get_plan_item("pl_1")
@@ -150,7 +150,7 @@ def test_producer_rejects_failed_cut_and_reopens(fresh_db, monkeypatch):
 
     monkeypatch.setattr(config, "TEAM_MACHINE_REVIEW", True)
     _plan(fresh_db)
-    monkeypatch.setattr(cut_review, "review_project", lambda pid, llm=None: {
+    monkeypatch.setattr(cut_review, "review_project", lambda pid: {
         "passed": False, "inconclusive": False, "bad_ranges": [[2.0, 5.0]],
         "summary": "机审不通过:3.5 秒 别家水印 / 台标:右下角 AUTOHOME",
         "issues": [{"kind": "watermark", "at": 3.5, "detail": "x", "blocking": True}]})
@@ -163,23 +163,6 @@ def test_producer_rejects_failed_cut_and_reopens(fresh_db, monkeypatch):
     assert len(redo) == 1 and redo[0]["subject"] == "银河E5"
 
 
-def test_sheet_the_llm_skipped_counts_as_clean_when_it_was_described(monkeypatch, tmp_path):
-    """LLM 只回了有问题的那张:另一张视觉模型描述过,算没问题,不算没看完。"""
-    from app.pipeline import vision_verdict
-
-    video, _ = _stub(monkeypatch, tmp_path, [])
-
-    def judge(urls, prompt, system, llm, errors, *, what="图", contexts=None, max_chars=1500):
-        if what != "联系表":
-            return [{"confirmed": False}] * len(urls), ["x"] * len(urls), {"llm": len(urls)}
-        return ([{"issues": [{"kind": "plate", "at": 1.5, "detail": "可读"}]}, None],
-                ["第一张的描述", "第二张的描述"], {"llm": 1, "json": 0, "none": 1})
-
-    monkeypatch.setattr(vision_verdict, "judge", judge)
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
-    assert not rep["inconclusive"] and rep["passed"] and len(rep["issues"]) == 1
-
-
 def test_aesthetic_issues_are_hints_once_per_sheet(monkeypatch, tmp_path):
     """画面美感(糊、切车、字压车、空镜)只提示、不复核;同一张联系表同一种只留头一条。"""
     sheets = [{"issues": [{"kind": "blurry", "at": 1.5, "detail": "像低清图放大"},
@@ -188,7 +171,7 @@ def test_aesthetic_issues_are_hints_once_per_sheet(monkeypatch, tmp_path):
               {"issues": [{"kind": "empty_shot", "at": 5.5, "detail": "只有天空"},
                           {"kind": "text_on_subject", "at": 6.5, "detail": "大字压在车门上"}]}]
     video, calls = _stub(monkeypatch, tmp_path, sheets)
-    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES, llm=object())
+    rep = cut_review.review(video, tmp_path / "w", subject="银河E5", cues=CUES)
     assert [(i["kind"], i["at"]) for i in rep["issues"]] == [
         ("blurry", 1.5), ("cropped", 3.5), ("empty_shot", 5.5), ("text_on_subject", 6.5)]
     assert rep["passed"] and not rep["bad_ranges"]

@@ -1,6 +1,6 @@
 """状态机声明表(`state.SPECS`)与它的推导物。
 
-调度器的通道、编排器的处理器、`/advance` 的防护都从同一张表推导;这里守住
+编排器的处理器、CLI `step` 的推进都从同一张表推导;这里守住
 "表自洽 + 每个消费者都覆盖了表里该覆盖的状态"。以前同一份信息散在四处,
 漏改一处就是"静静卡住"。
 """
@@ -20,15 +20,15 @@ def test_declarations_are_self_consistent():
     state._validate()  # 模块加载时已跑过一次,这里显式再跑,失败信息更直接
 
 
-def test_validate_rejects_auto_state_without_lane(monkeypatch):
-    monkeypatch.setitem(SPECS, State.COMPOSING, state.StateSpec(AUTO, None, State.DONE))
+def test_validate_rejects_auto_state_without_next(monkeypatch):
+    monkeypatch.setitem(SPECS, State.COMPOSING, state.StateSpec(AUTO))
     with pytest.raises(RuntimeError, match="COMPOSING"):
         state._validate()
 
 
 def test_validate_rejects_next_outside_transitions(monkeypatch):
     monkeypatch.setitem(SPECS, State.SCRIPT_READY,
-                        state.StateSpec(AUTO, state.PREP_LANE, State.DONE))
+                        state.StateSpec(AUTO, State.DONE))
     with pytest.raises(RuntimeError, match="SCRIPT_READY"):
         state._validate()
 

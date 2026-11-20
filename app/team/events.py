@@ -100,7 +100,7 @@ def extract(items: list[dict[str, Any]], llm: Any, today: dt.date) -> list[dict[
 
 def harvest(category: str, *, llm: Any = None, now: dt.datetime | None = None) -> int:
     """从最新一批热点里抽事件入库。返回新增条数;这一批抽过就 Skip。"""
-    from ..pipeline import orchestrator
+    from .. import team
     from . import scout
 
     now = now or dt.datetime.now()
@@ -113,7 +113,7 @@ def harvest(category: str, *, llm: Any = None, now: dt.datetime | None = None) -
     if not items:
         db.set_team_setting(_SEEN_KEY, cur["batch"])
         raise Skip("这批热点里没有新闻")
-    llm = llm if llm is not None else orchestrator._llm()
+    llm = llm if llm is not None else team.text_llm()
     if llm is None:
         raise TeamError("没有可用的 LLM,抽不了行业事件")
     try:

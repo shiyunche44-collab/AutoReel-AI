@@ -180,7 +180,7 @@ def make(category: str, trig: dict[str, Any], *, llm: Any, now: dt.datetime) -> 
 
 
 def run(category: str | None = None, *, llm: Any = None, now: dt.datetime | None = None) -> str:
-    from ..pipeline import orchestrator
+    from .. import team
 
     category = category or config.TEAM_CATEGORY
     now = now or dt.datetime.now()
@@ -191,7 +191,7 @@ def run(category: str | None = None, *, llm: Any = None, now: dt.datetime | None
     todo = [t for t in triggers(category, now) if _norm(t["car"]) not in cooled]
     if not todo:
         raise Skip("没有急升车型或今天的行业事件")
-    llm = llm if llm is not None else orchestrator._llm()
+    llm = llm if llm is not None else team.text_llm()
     if llm is None:
         raise TeamError("没有可用的 LLM,出不了快反选题")
     made = []

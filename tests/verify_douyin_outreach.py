@@ -47,9 +47,9 @@ def main() -> int:
         cars = [w for w in ("小米YU7", "比亚迪汉", "比亚迪", "YU7", "大汉", "大唐") if w in title]
         llm = None
         try:
-            from app.pipeline import orchestrator
+            from app import team
 
-            llm = orchestrator._llm()
+            llm = team.text_llm()
         except Exception as exc:  # noqa: BLE001
             print("没有 LLM,用模板兜底:", exc)
         text = activator.pick_text(title, llm, cars)

@@ -628,7 +628,7 @@ def execute_batch(items: list[dict[str, Any]], day: str, now: float,
 
 def run(now: float | None = None) -> str:
     """角色入口:到点就做一个批次。"""
-    from ..pipeline import orchestrator
+    from .. import team
     from ..publish.base import PublishError
     from ..publish.platforms.douyin_outreach import VerificationNeeded
 
@@ -659,7 +659,7 @@ def run(now: float | None = None) -> str:
     batch = int(pending[0]["batch"])
     items = [it for it in pending if int(it["batch"]) == batch]
     try:
-        out = execute_batch(items, day, now, llm=orchestrator._llm())
+        out = execute_batch(items, day, now, llm=team.text_llm())
     except VerificationNeeded as exc:
         stop_for_today(str(exc))
         raise TeamError(str(exc)) from exc

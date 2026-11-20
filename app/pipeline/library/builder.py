@@ -35,7 +35,7 @@ log = logging.getLogger(__name__)
 # --------------------------------------------------------------------------
 # 构建入口
 # --------------------------------------------------------------------------
-def build(subject: str, *, profile: Any = None, brand: str = "", llm: Any = None,
+def build(subject: str, *, profile: Any = None, brand: str = "",
           budget: float | None = None, max_sources: int = MAX_AUTO_SOURCES,
           errors: list[str] | None = None, log: Any = None,
           enough_seconds: float | None = None, rediscover: bool = False) -> dict[str, Any]:
@@ -99,7 +99,7 @@ def build(subject: str, *, profile: Any = None, brand: str = "", llm: Any = None
             lib.save()
         todo = _tag_queue(lib)
         if todo and not _late():
-            n = tag_items(lib, todo, llm, errors, deadline=deadline,
+            n = tag_items(lib, todo, errors, deadline=deadline,
                           enough_seconds=enough_seconds)
             say(f"打标签 {n} 个")
     except Exception as exc:  # noqa: BLE001 - 素材池是补充,失败不阻断
@@ -133,11 +133,11 @@ def build_async(subject: str, *, profile: Any = None, category: str = "",
     也没人结算。现在是持久化任务,重启后接着建、建完结算。
 
     `project_id` / `reserved` / `vlm_before`:建池前给项目预留的额度,建完按实际视觉
-    调用数结算(`costs.commit_project`)。`llm` 之类的对象参数不再接收:任务里现取。
+    调用数结算(`costs.commit_project`)。
     """
     from ... import jobs
 
-    unknown = set(opts) - set(_BUILD_OPTS) - {"llm"}
+    unknown = set(opts) - set(_BUILD_OPTS)
     if unknown:
         raise TypeError(f"build_async 不认识的参数:{sorted(unknown)}")
     if not category and profile is not None:
@@ -158,8 +158,6 @@ def _build_job(payload: dict[str, Any]) -> dict[str, Any]:
     """建池任务的 handler。`build` 全程不抛异常;额度预留无论成败都要结算。"""
     from ... import costs
     from ...categories import load_profile
-    from .. import orchestrator
-
     subject = str(payload["subject"])
     category = str(payload.get("category") or "")
     project_id = str(payload.get("project_id") or "")
@@ -171,8 +169,7 @@ def _build_job(payload: dict[str, Any]) -> dict[str, Any]:
         profile = load_profile(category) if category else None
         # 池锁:重拉高清 / 回填也改这个池子的条目,和建池按车型互斥(见 model.pool_lock)
         with pool_lock(subject), ledger.tag(project_id=project_id):  # 看图调用记到项目名下
-            stats = build(subject, profile=profile, llm=orchestrator._llm(),
-                          **dict(payload.get("opts") or {}))
+            stats = build(subject, profile=profile, **dict(payload.get("opts") or {}))
         return stats
     finally:
         if project_id:

@@ -564,14 +564,6 @@ def system_for(style: str = "") -> str:
     return head + QUESTION_TITLES + "\n\n置顶评论" + tail
 
 
-def default_llm():
-    """取可用的 LLM(DeepSeek);没配 Key 返回 None。"""
-    from ..llm.deepseek import DeepSeekProvider
-
-    provider = DeepSeekProvider()
-    return provider if provider.available() else None
-
-
 def _fact_value(fact: Any, key: str, default: Any = "") -> Any:
     return fact.get(key, default) if isinstance(fact, Mapping) else getattr(fact, key, default)
 

@@ -50,10 +50,10 @@
       {% endif %}
       <div class="sidebar-tools">
         {% if health is defined and health %}
-        {%- set h_ok = health.ffmpeg and health.ffmpeg.ok and health.connector and health.connector.ok and health.llm and health.llm.active -%}
+        {%- set h_ok = health.ffmpeg and health.ffmpeg.ok and health.connector and health.connector.ok -%}
         <a class="nav-item health-dot {{ 'is-ok' if h_ok else 'is-bad' }}" href="/api/health" target="_blank" rel="noopener"
            data-tip-pos="right"
-           data-tip="ffmpeg:{{ '正常' if health.ffmpeg and health.ffmpeg.ok else '异常' }}&#10;生成通道:{{ '正常' if health.connector and health.connector.ok else '异常' }}&#10;LLM:{{ health.llm.active if health.llm and health.llm.active else '未配置' }}&#10;检测于 {{ health.checked_at }}">
+           data-tip="ffmpeg:{{ '正常' if health.ffmpeg and health.ffmpeg.ok else '异常' }}&#10;生成通道:{{ '正常' if health.connector and health.connector.ok else '异常' }}&#10;检测于 {{ health.checked_at }}">
           <span class="dot"></span>{{ '系统正常' if h_ok else '环境异常' }}
         </a>
         {% endif %}

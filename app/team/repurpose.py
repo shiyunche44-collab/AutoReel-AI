@@ -54,13 +54,14 @@ def pending(limit: int = 20) -> list[dict[str, Any]]:
 
 
 def run(*, llm: Any = None) -> str:
-    from ..pipeline import orchestrator, repurpose
+    from .. import team
+    from ..pipeline import repurpose
 
     todo = pending(limit=1)
     if not todo:
         raise Skip("没有待出衍生品的成片")
     item = todo[0]
-    llm = llm if llm is not None else orchestrator._llm()
+    llm = llm if llm is not None else team.text_llm()
     try:
         manifest = repurpose.build(item["project_id"], llm=llm)
     except repurpose.RepurposeError as exc:

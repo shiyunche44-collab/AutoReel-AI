@@ -22,6 +22,17 @@ from .. import db
 log = logging.getLogger(__name__)
 
 
+def text_llm():
+    """团队角色用的文字模型(DeepSeek);没配 Key 返回 None。
+
+    流水线已经不用文字模型(Claude 是唯一的文字大脑);团队在阶段 3 改成 Claude 定时任务
+    + skills 之前还靠它,迁完连同 `llm/deepseek.py` 一起删。测试替身打这里。"""
+    from ..llm.deepseek import DeepSeekProvider
+
+    deepseek = DeepSeekProvider()
+    return deepseek if deepseek.available() else None
+
+
 class TeamError(RuntimeError):
     """角色这次没法干活(没热点、没 LLM……),记一笔失败,下个节点再来。"""
 

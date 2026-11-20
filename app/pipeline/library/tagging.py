@@ -114,7 +114,7 @@ def shot_system(subject: str, vocab: Vocab) -> str:
                               shot_rules=SHOT_RULES.format(short=vocab.subject_short))
 
 
-def tag_items(lib: Library, todo: Sequence[Item], llm: Any, errors: list[str], *,
+def tag_items(lib: Library, todo: Sequence[Item], errors: list[str], *,
               deadline: float = 0.0, enough_seconds: float = 0.0) -> int:
     """给还没看过的段 / 图打标签。返回打上的个数(含继承重复画面的)。
 
@@ -145,7 +145,7 @@ def tag_items(lib: Library, todo: Sequence[Item], llm: Any, errors: list[str], *
                 errors.append(f"素材池帧上传失败({item.id}):{str(exc)[:100]}")
         if not urls:
             continue
-        verdicts, _, _ = vision_verdict.judge(urls, prompt, system, llm, errors, what="素材")
+        verdicts, _, _ = vision_verdict.judge(urls, prompt, system, errors, what="素材")
         lib.vlm_calls += len(urls)
         for item, v in zip(slots, verdicts):
             if not v:
@@ -293,7 +293,7 @@ def needs_shot(item: Item) -> bool:
     return item.kind == "video" and item.usable and item.hero < 0
 
 
-def tag_shots(lib: Library, todo: Sequence[Item], llm: Any, errors: list[str], *,
+def tag_shots(lib: Library, todo: Sequence[Item], errors: list[str], *,
               should_stop: Callable[[], bool] | None = None) -> int:
     """给已打过标签的可用视频段补打景别和大镜头分(不动 target / view / problem)。
     返回补上的段数。每批存一次盘,中途停了下次接着补(补过的不重补)。"""
@@ -316,7 +316,7 @@ def tag_shots(lib: Library, todo: Sequence[Item], llm: Any, errors: list[str], *
                 errors.append(f"素材池帧上传失败({item.id}):{str(exc)[:100]}")
         if not urls:
             continue
-        verdicts, _, _ = vision_verdict.judge(urls, prompt, system, llm, errors, what="景别")
+        verdicts, _, _ = vision_verdict.judge(urls, prompt, system, errors, what="景别")
         lib.vlm_calls += len(urls)
         for item, v in zip(slots, verdicts):
             if v:

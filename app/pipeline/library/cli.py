@@ -92,13 +92,8 @@ def _upgrade_cmd(args: argparse.Namespace) -> int:
     if busy:
         print(f"这些车的素材池正在建,等建完再 --now:{', '.join(busy)}")
         return 1
-    llm = None
-    if not args.no_llm:
-        from ..orchestrator import _llm
-
-        llm = _llm()
     errors: list[str] = []
-    out = upgrade(subjects, llm=llm, limit=args.limit, errors=errors,
+    out = upgrade(subjects, tag=not args.no_llm, limit=args.limit, errors=errors,
                   log_fn=lambda m: print(m, flush=True))
     print(json.dumps(out, ensure_ascii=False, indent=1))
     return 0
@@ -114,14 +109,9 @@ def _backfill_cmd(args: argparse.Namespace) -> int:
         job = submit_backfill(args.subject, all_=args.all, shots=args.shots)
         print(f"已排任务 #{job}" if job else f"{job_key(args.subject, args.all)} 已经在排 / 在跑")
         return 0
-    llm = None
-    if args.shots:
-        from ..orchestrator import _llm
-
-        llm = _llm()
     errors: list[str] = []
     for name in (all_subjects() if args.all else [args.subject]):
-        got = backfill(name, shots=args.shots, llm=llm, errors=errors)
+        got = backfill(name, shots=args.shots, errors=errors)
         print(f"{name}:动感 {got['motion']} 段,景别 {got['shots']} 段", flush=True)
     for e in errors[:15]:
         print(" -", e)
@@ -141,7 +131,6 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     b.add_argument("--category", default="", help="品类 profile 名,默认 DEFAULT_CATEGORY")
     b.add_argument("--budget", type=float, default=None, help="时长预算(秒),0 不限")
     b.add_argument("--max-sources", type=int, default=MAX_AUTO_SOURCES)
-    b.add_argument("--no-llm", action="store_true", help="不调 LLM(只认视觉模型自己的 JSON)")
     a = sub.add_parser("add", help="手动加视频链接")
     a.add_argument("subject")
     a.add_argument("urls", nargs="+")
@@ -231,14 +220,9 @@ def _cli(argv: Sequence[str] | None = None) -> int:
 
     from ...categories import default_category
 
-    llm = None
-    if not args.no_llm:
-        from ..orchestrator import _llm
-
-        llm = _llm()
     errors: list[str] = []
     profile = load_profile(args.category or default_category())
-    stats = build(args.subject, profile=profile, brand=args.brand, llm=llm,
+    stats = build(args.subject, profile=profile, brand=args.brand,
                   budget=args.budget, max_sources=args.max_sources, errors=errors,
                   log=lambda m: print(m, flush=True))
     print(json.dumps(stats, ensure_ascii=False, indent=1))

@@ -2,7 +2,7 @@
 #
 # Default -Mode split runs two processes (see app/background.py):
 #   run.py --port <Port> --role web   web console only; safe to restart any time
-#   run.py --role worker              scheduler, jobs, publishing, metrics, AI team
+#   run.py --role worker              jobs, publishing, metrics, AI team
 # -Mode single keeps the old layout: one run.py doing both (no --role).
 #
 # Web part (both modes):
@@ -10,7 +10,7 @@
 # - A run.py that holds the port but fails every probe for ~HangProbes x 30s is
 #   hung, so it is killed and restarted. -NoRestart disables that.
 # - single mode only: skips starting when any other run.py exists (one DB = one
-#   scheduler). In split mode the web process runs no scheduler, so it may start.
+#   background loop). In split mode the web process runs none, so it may start.
 #
 # Worker part (split mode only):
 # - If an old-style run.py (no --role) is running, it already owns the background
@@ -131,7 +131,7 @@ function Ensure-Web {
     }
 
     if ($Mode -eq 'single') {
-        # Another server on the same DB (dev/e2e on another port)? Do not start a second scheduler.
+        # Another server on the same DB (dev/e2e on another port)? Do not start a second background loop.
         $others = @(Get-RunPy | Where-Object { -not (Test-IsWorker $_) })
         if ($others.Count -gt 0) {
             Write-Log "another run.py is running (pid $($others[0].ProcessId)); not starting a second server"

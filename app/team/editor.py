@@ -509,7 +509,8 @@ def auto_approve_open(category: str, now: float | None = None) -> int:
 
 def run(category: str | None = None, *, llm: Any = None,
         now: dt.datetime | None = None) -> str:
-    from ..pipeline import orchestrator, topics
+    from .. import team
+    from ..pipeline import topics
 
     category = category or config.TEAM_CATEGORY
     now = now or dt.datetime.now()
@@ -533,7 +534,7 @@ def run(category: str | None = None, *, llm: Any = None,
             return f"自动批准 {auto_ok} 条选题,未来 {config.TEAM_PLAN_DAYS} 天已排满"
         raise Skip(f"未来 {config.TEAM_PLAN_DAYS} 天已排满")
 
-    llm = llm if llm is not None else orchestrator._llm()
+    llm = llm if llm is not None else team.text_llm()
     if llm is None:
         raise TeamError("没有可用的 LLM,排不了选题")
     items = scout.fresh_items(category)

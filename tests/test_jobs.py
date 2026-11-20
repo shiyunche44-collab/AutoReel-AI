@@ -192,7 +192,6 @@ def test_library_build_settles_reservation_after_restart(job_runner, monkeypatch
     assert library.is_building("小米YU7")
 
     monkeypatch.setattr(builder, "build", lambda subject, **k: {"vlm_calls": 12})
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
     job_runner.stop()
     job_runner.start()  # "重启":接手孤儿任务
     assert wait_until(lambda: (db.latest_job(library.BUILD_JOB, library.slug("小米YU7"))

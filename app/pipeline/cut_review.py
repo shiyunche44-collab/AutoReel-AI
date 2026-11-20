@@ -46,8 +46,6 @@ CONFIRM_MAX = 6
 RANGE_PAD = 1.5
 #: 画面静止到这么久才打回(数据卡停 4–5 秒是正常的,`final_qa` 的 4 秒线只提示)
 FREEZE_BLOCK_SECONDS = 8.0
-#: 一张联系表的描述交给 LLM 前截到多长(逐格描述 + 逐条回答,比单图长)
-SHEET_TEXT_MAX = 3000
 #: 屏上数字要在这格前后这么多秒的旁白里被说到
 SAID_PAD = 6.0
 
@@ -128,7 +126,7 @@ CONFIRM_PROMPTS = {
 CONFIRM_SYSTEM = """你复核视频质检里的疑点。每张图的描述前面写着要复核的问题。
 只依据描述判断这个问题是否**确实存在**,保守:描述说"没有""看不出来""无法确认" → false。
 片子自己的栏目名、账号名(含「柒哥」)不算水印。
-输出 JSON 对象 {{"verdicts": [{{"index": 编号, "confirmed": true 或 false, "detail": "一句话依据"}}]}}"""
+输出 JSON 对象 {"verdicts": [{"index": 编号, "confirmed": true 或 false, "detail": "一句话依据"}]}"""
 
 
 # --------------------------------------------------------------------------
@@ -287,7 +285,7 @@ def collect_issues(verdicts: Sequence[dict | None], sheets: Sequence[dict],
     return sorted(issues, key=lambda i: (i["at"], i["kind"]))
 
 
-def confirm(issues: list[dict[str, Any]], video: Path, work: Path, subject: str, llm: Any,
+def confirm(issues: list[dict[str, Any]], video: Path, work: Path, subject: str,
             errors: list[str]) -> None:
     """要打回的视觉问题逐个取大图复核,结果写回 issue["confirmed"]。
 
@@ -323,7 +321,7 @@ def confirm(issues: list[dict[str, Any]], video: Path, work: Path, subject: str,
         ctx.append(f"要复核的问题:{KINDS[issue['kind']]}({issue['detail']})")
         slots.append(issue)
     if urls:
-        verdicts, _, _ = vision_verdict.judge(urls, prompts, CONFIRM_SYSTEM, llm, errors,
+        verdicts, _, _ = vision_verdict.judge(urls, prompts, CONFIRM_SYSTEM, errors,
                                               what="帧", contexts=ctx)
         for issue, v in zip(slots, verdicts, strict=False):
             issue["confirmed"] = bool(isinstance(v, dict) and v.get("confirmed") is True)
@@ -387,7 +385,7 @@ def summary(report: dict[str, Any]) -> str:
 
 
 def review(video: Path, work: Path, *, subject: str, cues: Sequence[dict] = (),
-           portrait: bool = True, llm: Any = None) -> dict[str, Any]:
+           portrait: bool = True) -> dict[str, Any]:
     """审一条成片。返回报告(见模块说明),不抛错。"""
     from ..providers import images
 
@@ -418,14 +416,9 @@ def review(video: Path, work: Path, *, subject: str, cues: Sequence[dict] = (),
                        f"这段旁白:{said or '(没有)'}")
             used.append(sheet)
         verdicts, texts, sources = vision_verdict.judge(
-            urls, prompts, REVIEW_SYSTEM.format(subject=subject), llm, errors,
-            what="联系表", contexts=ctx, max_chars=SHEET_TEXT_MAX)
+            urls, prompts, REVIEW_SYSTEM.format(subject=subject), errors,
+            what="联系表", contexts=ctx)
         report["vlm_calls"] += len(urls)
-        # LLM 常常只回有问题的那几张(实测 9 张回 3 张)。视觉模型描述过、LLM 也确实
-        # 转出了结论,只是没提这一张 = 这张没问题;没被描述过的才算没看
-        if sources.get("llm"):
-            verdicts = [v if isinstance(v, dict) else ({"issues": []} if t else None)
-                        for v, t in zip(verdicts, texts, strict=False)]
         seen = sum(1 for v in verdicts if isinstance(v, dict))
         # 一半以上的联系表没有结论 = 没看完,不能当通过
         if not used or seen * 2 < len(sheets):
@@ -433,7 +426,7 @@ def review(video: Path, work: Path, *, subject: str, cues: Sequence[dict] = (),
             errors.append(f"{len(sheets)} 张联系表只有 {seen} 张有结论({sources})")
         issues = collect_issues(verdicts, used, cues)
         before = len(errors)
-        confirm(issues, video, work / "confirm", subject, llm, errors)
+        confirm(issues, video, work / "confirm", subject, errors)
         report["vlm_calls"] += sum(1 for i in issues if "confirm_detail" in i)
         if len(errors) > before and any(i["kind"] in CONFIRM_KINDS and not i.get("confirmed")
                                         for i in issues):
@@ -465,7 +458,7 @@ def style_notes(style: dict[str, Any], video: Path) -> list[str]:
     return [f"风格:{w}" for w in style.get("warnings") or []] if same else []
 
 
-def review_project(project_id: str, llm: Any = None) -> dict[str, Any]:
+def review_project(project_id: str) -> dict[str, Any]:
     """审一个项目的成片,报告落到 `_render/qa/machine_review.json`。"""
     from .. import db
     from . import aspect
@@ -482,7 +475,7 @@ def review_project(project_id: str, llm: Any = None) -> dict[str, Any]:
     else:
         nar = db.read_json(project_id, "narration.json", {}) or {}
         report = review(video, work, subject=subject, cues=nar.get("cues") or [],
-                        portrait=aspect.is_portrait(project), llm=llm)
+                        portrait=aspect.is_portrait(project))
         style = (db.read_json(project_id, "render.json", {}) or {}).get("style") or {}
         report["notes"] = [*report.get("notes", []), *style_notes(style, video)]
     try:

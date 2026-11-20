@@ -265,13 +265,13 @@ def test_stats_reply_rate_and_first_hour(fresh_db):
 
 
 def test_run_sends_then_collects(fresh_db, monkeypatch):
-    from app.pipeline import orchestrator
+    from app import team
     from app.publish.platforms import douyin
     from app.team import engagement
 
     _seed(fresh_db, 1)
     engagement.decide(["c0"], "approve")
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
+    monkeypatch.setattr(team, "text_llm", lambda: None)
     monkeypatch.setattr(douyin, "send_comment_replies",
                         lambda jobs, on_done: [on_done(j, None) for j in jobs])
     monkeypatch.setattr(douyin, "fetch_creator_comments",
@@ -351,12 +351,12 @@ def test_collect_refetches_works_marked_seen_by_old_version(fresh_db):
 def test_run_fails_loudly_when_comments_missed(fresh_db, monkeypatch):
     import pytest
 
-    from app.pipeline import orchestrator
+    from app import team
     from app.publish.platforms import douyin
     from app.team import TeamError, engagement
 
     _pub(fresh_db)
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
+    monkeypatch.setattr(team, "text_llm", lambda: None)
     monkeypatch.setattr(douyin, "fetch_creator_comments",
                         lambda known: {"counts": {"w1": 6}, "comments": {"w1": []}})
     with pytest.raises(TeamError, match="一条都没拉到"):

@@ -163,10 +163,10 @@ def machine_review(item: dict[str, Any]) -> dict[str, Any]:
 
     通过(或机审没看完)→ 进成片待审,卡片带上结论,终审只需要复核;
     不通过 → 按机审指出的时间段打回重做(受返工上限约束),不占终审的时间。"""
-    from ..pipeline import cut_review, orchestrator
+    from ..pipeline import cut_review
     from . import publisher
 
-    report = cut_review.review_project(item["project_id"], llm=orchestrator._llm())
+    report = cut_review.review_project(item["project_id"])
     brief = {k: report.get(k) for k in ("passed", "inconclusive", "summary", "issues",
                                          "bad_ranges", "notes", "checked_at", "vlm_calls")}
     brief["errors"] = (report.get("errors") or [])[:3]

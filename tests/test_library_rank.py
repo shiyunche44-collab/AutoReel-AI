@@ -256,7 +256,7 @@ class FakePlatform:
                      start=a, end=b, motion=0.3, origin="library:bilibili", **HD)
                 for n, (a, b) in enumerate(((0.1, 2.9), (3.1, 5.9)))]
 
-    def tag(self, lib, items, llm, errors, *a, **k) -> int:
+    def tag(self, lib, items, errors, *a, **k) -> int:
         self.tag_calls += 1
         if not self.tag_ok:
             return 0
@@ -281,7 +281,7 @@ def test_upgrade_replaces_low_res_source_once(low_pool):
     fake = low_pool
     assert [s.id for s in upgrade.candidates(Library.load(SUBJECT))] == [SID]
 
-    out = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    out = upgrade.upgrade_source(SUBJECT, SID)
     assert out["result"] == "done" and out["height"] == 1080
     assert (out["added"], out["tagged"], out["retired"]) == (2, 2, 2)
     assert len(fake.downloads) == 1
@@ -298,9 +298,9 @@ def test_upgrade_replaces_low_res_source_once(low_pool):
 
     # 第二次:不再是候选,不下载、不打标签,池子不变
     calls = fake.tag_calls
-    again = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    again = upgrade.upgrade_source(SUBJECT, SID)
     assert again["result"] == "skip"
-    assert upgrade.upgrade([SUBJECT], llm=object())["sources"] == 0
+    assert upgrade.upgrade([SUBJECT])["sources"] == 0
     assert len(fake.downloads) == 1 and fake.tag_calls == calls
     assert len(Library.load(SUBJECT).items) == 4
 
@@ -309,14 +309,14 @@ def test_upgrade_resumes_without_redownloading(low_pool):
     """中断在"下好了、还没打上标签"之后:重跑只补打标签,不重下;老段等新段打上标签才退役。"""
     fake = low_pool
     fake.tag_ok = False
-    first = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    first = upgrade.upgrade_source(SUBJECT, SID)
     assert first["result"] == "partial" and first["retired"] == 0
     lib = Library.load(SUBJECT)
     assert not any(i.skipped == "replaced" for i in lib.items)
     assert "老段先留着" in (lib.source(SID).upgrade_error or "")
 
     fake.tag_ok = True
-    second = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    second = upgrade.upgrade_source(SUBJECT, SID)
     assert second["result"] == "done" and second["retired"] == 2 and second["added"] == 0
     assert len(fake.downloads) == 1
 
@@ -325,7 +325,7 @@ def test_upgrade_reuses_raw_file_left_by_interrupted_run(low_pool):
     raw = Library.dir_for(SUBJECT) / "raw" / f"{SID}_h0.mp4"
     raw.parent.mkdir(parents=True, exist_ok=True)
     raw.write_bytes(b"\0" * 30_000)
-    out = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    out = upgrade.upgrade_source(SUBJECT, SID)
     assert out["result"] == "done" and low_pool.downloads == []
 
 
@@ -334,13 +334,13 @@ def test_upgrade_rate_limit_trips_cooldown_and_stops_platform(low_pool):
 
     low_pool.fail = platform_video.PlatformError("ERROR: HTTP Error 412: Precondition Failed")
     with pytest.raises(upgrade.Stop) as exc:
-        upgrade.upgrade_source(SUBJECT, SID, llm=object())
+        upgrade.upgrade_source(SUBJECT, SID)
     assert exc.value.platform == "bilibili" and exc.value.reason == "cooldown"
     with pytest.raises(cooldown.Cooling):
         cooldown.check(footage_health.cooldown_key("bilibili"))
     # 整轮重拉:撞了冷却就停下这个平台,不报错、不再请求
     low_pool.fail = None
-    out = upgrade.upgrade([SUBJECT], llm=object())
+    out = upgrade.upgrade([SUBJECT])
     assert low_pool.downloads == [] and out["stopped"].get("bilibili")
 
 
@@ -348,7 +348,7 @@ def test_upgrade_low_platform_height_is_remembered(low_pool, monkeypatch):
     monkeypatch.setattr(low_pool, "probe", lambda url: {"formats": [{"vcodec": "avc1", **SD}]})
     monkeypatch.setattr(platform_video, "probe", low_pool.probe)
     monkeypatch.setattr(footage_health, "load_check", lambda: {"effective": True})
-    out = upgrade.upgrade_source(SUBJECT, SID, llm=object())
+    out = upgrade.upgrade_source(SUBJECT, SID)
     assert out["result"] == "low" and low_pool.downloads == []
     lib = Library.load(SUBJECT)
     assert not upgrade.needs_upgrade(lib, lib.source(SID))          # 一周内不再试
@@ -359,7 +359,7 @@ def test_upgrade_without_cookies_stops_bilibili(low_pool, monkeypatch):
                         lambda url: {"formats": [{"vcodec": "avc1", **SD}]})
     monkeypatch.setattr(footage_health, "load_check", lambda: {})
     with pytest.raises(upgrade.Stop) as exc:
-        upgrade.upgrade_source(SUBJECT, SID, llm=object())
+        upgrade.upgrade_source(SUBJECT, SID)
     assert exc.value.reason == "cookies" and low_pool.downloads == []
 
 

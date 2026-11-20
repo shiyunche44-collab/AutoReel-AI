@@ -185,7 +185,6 @@ def _run(capsys, *argv: str) -> tuple[int, dict]:
 
 def test_cli_drives_project_to_gate_a(store, monkeypatch, capsys):
     monkeypatch.setattr(intake, "run", _fake_intake)
-    monkeypatch.setattr(orchestrator, "_llm", lambda: pytest.fail("Claude 项目不该用 DeepSeek"))
 
     code, made = _run(capsys, "new", "测试车型", "--duration", "240")
     assert code == cli.OK

@@ -143,12 +143,11 @@ def test_orphan_pool_resumes_and_resets_wait(fresh_db, monkeypatch):
                         lambda n: "building" if n in building else "tagging")
     monkeypatch.setattr(library, "is_building", lambda n: n in building)
 
-    def fake_start(pid, name, profile, llm=None, **kw):
+    def fake_start(pid, name, profile, **kw):
         started.append(name)
         building.add(name)
 
     monkeypatch.setattr(orchestrator, "_start_library", fake_start)
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
     pid = "p_test"
     fresh_db.write_json(pid, "beats_waiting.json", {"8": 1.0})
     orchestrator._resume_orphan_pools(pid, ["比亚迪鲨鱼"], None)

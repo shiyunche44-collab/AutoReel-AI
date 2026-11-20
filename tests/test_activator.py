@@ -435,11 +435,11 @@ def test_verification_stops_the_day(fresh_db, monkeypatch):
 
 
 def test_run_stops_day_on_verification(fresh_db, monkeypatch):
-    from app.pipeline import orchestrator
+    from app import team
     from app.publish.platforms import douyin_outreach
     from app.team import activator
 
-    monkeypatch.setattr(orchestrator, "_llm", lambda: None)
+    monkeypatch.setattr(team, "text_llm", lambda: None)
     fresh_db.add_benchmark_account("sec1")
     _bench_post(fresh_db, "aw1", title="比亚迪汉 空间很大")
 

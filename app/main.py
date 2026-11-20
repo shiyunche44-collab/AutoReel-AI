@@ -23,7 +23,6 @@ from fastapi.staticfiles import StaticFiles
 
 from . import background, config, costs, db, degrade, hang_watch, jobs, logging_setup, maintenance
 from .categories import available_categories, default_category, load_profile, suggest_theme
-from .llm.deepseek import DeepSeekProvider
 from .pipeline import aspect, explainer, library, orchestrator
 from .pipeline import render as render_mod
 from .pipeline.locks import ProjectBusy
@@ -60,18 +59,11 @@ async def lifespan(app: FastAPI):
     ffmpeg_ok, ffmpeg_msg = config.ffmpeg_status()
     cli_ok, cli_msg = cli.health_check()
     motion_ok, motion_msg = config.motion_status()
-    deepseek = DeepSeekProvider()
     HEALTH.update(
         {
             "ffmpeg": {"ok": ffmpeg_ok, "message": ffmpeg_msg},
             "connector": {"ok": cli_ok, "message": cli_msg},
             "motion": {"ok": motion_ok, "message": motion_msg},
-            "llm": {
-                "deepseek": deepseek.available(),
-                "active": "deepseek" if deepseek.available() else None,
-                "channel": config.text_llm(),
-                "model": deepseek.model,
-            },
             "plan_expires_on": config.PLAN_EXPIRES_ON,
             # .env 的重复键 / 空值覆盖之类(只报行号和键名,不含值)
             "env": {"problems": config.env_file_problems()},
@@ -377,43 +369,6 @@ def estimate(duration: int = 240, category: str = "", aspect: str = config.LANDS
                        "note": f"逐拍渲染约 {EXPLAINER_SECONDS_PER_BEAT} 秒/拍,无生成排队"},
         "shot_count": beats,
     }
-
-
-#: 热点选题内存缓存:category -> 结果。抓取 + LLM 要几十秒,30 分钟内复用
-_TOPICS_CACHE: dict[str, dict[str, Any]] = {}
-TOPICS_TTL = 30 * 60
-
-
-@app.get("/api/topics")
-def hot_topics(category: str = "", refresh: int = 0):
-    """抓实时热点 -> LLM 归纳单车 / 横评选题。同步函数,FastAPI 放线程池里跑。"""
-    from .pipeline import topics
-    from .providers import trends
-
-    category = category or default_category()
-    cached = _TOPICS_CACHE.get(category)
-    if cached and not refresh and time.time() - cached["fetched_at"] < TOPICS_TTL:
-        return cached
-    profile = load_profile(category)
-    # 热点口径按品类走 profile.trends:母婴不调懂车帝,新闻 / 抖音 / B站换母婴词
-    items, errors = trends.collect(spec=profile.trends, brands=profile.trend_brands)
-    llm = orchestrator._llm()
-    if llm is None:
-        errors = {**errors, "llm": "没有可用的 LLM,只能列出原始热点"}
-    try:
-        ideas = topics.suggest(items, profile=profile, llm=llm)
-    except Exception as exc:  # noqa: BLE001 - 选题失败仍返回原始热点,让用户自己挑
-        ideas, errors = [], {**errors, "llm": f"选题生成失败:{exc}"}
-    result = {
-        "topics": [t.model_dump() for t in ideas],
-        "trends": [i.to_dict() if hasattr(i, "to_dict") else dict(i) for i in items],
-        "errors": errors,
-        "sources_label": profile.trends.sources_label,
-        "fetched_at": time.time(),
-    }
-    if ideas:
-        _TOPICS_CACHE[category] = result
-    return result
 
 
 @app.get("/api/render/selfcheck")

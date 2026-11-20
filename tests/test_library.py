@@ -313,7 +313,7 @@ def test_tag_items_stops_videos_when_enough(monkeypatch):
     monkeypatch.setattr(Library, "save", lambda self: None)
     items = [_seg(n, n * 10, n * 10 + 10, tagged=False) for n in range(6)]
     lib = Library(subject="x", items=items)
-    done = lib_mod.tag_items(lib, list(items), None, [], enough_seconds=15)
+    done = lib_mod.tag_items(lib, list(items), [], enough_seconds=15)
     assert calls == [2]                     # 第一批 20 秒就够了
     assert done == 2 and lib.vlm_calls == 2
     assert lib.stats()["vlm_calls"] == 2
@@ -335,7 +335,7 @@ def test_tag_items_enough_does_not_stop_launch_replay_segments(monkeypatch):
     for i in items[2:]:
         i.launch = True
     lib = Library(subject="x", items=items)
-    lib_mod.tag_items(lib, list(items), None, [], enough_seconds=15)
+    lib_mod.tag_items(lib, list(items), [], enough_seconds=15)
     assert [i.tagged for i in items] == [True, True, True, True]   # 够用后回放段仍继续打
 
 

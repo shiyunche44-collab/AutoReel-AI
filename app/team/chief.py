@@ -275,9 +275,9 @@ def view() -> dict[str, Any]:
 
 
 def run() -> str:
-    from ..pipeline import orchestrator
+    from .. import team
 
-    data = brief(llm=orchestrator._llm())
+    data = brief(llm=team.text_llm())
     db.set_team_setting(BRIEF_KEY, data)
     if not data["todo"] and not escalations():
         # 没事也存了简报(页面上看得到),但不占一行团队动态

@@ -314,7 +314,8 @@ def _add_new(lib: Library, src: Source, batches: list[tuple[int, list[Item]]]) -
     return added
 
 
-def _integrate(lib: Library, src: Source, llm: Any, errors: list[str]) -> tuple[int, int]:
+def _integrate(lib: Library, src: Source, errors: list[str], *,
+               tag: bool = True) -> tuple[int, int]:
     """给新段打标签(能继承的继承),再把"新段打上了标签"的窗的老段退役。
     返回 (这次打上标签的新段数, 退役的老段数)。调用方持池锁。"""
     news = hd_items(lib, src)
@@ -323,8 +324,8 @@ def _integrate(lib: Library, src: Source, llm: Any, errors: list[str]) -> tuple[
     todo = sorted((i for i in news if not i.tagged and not i.skipped and i.frame),
                   key=lambda i: -i.length)[:max(0, room)]
     before = sum(1 for i in news if i.tagged)
-    if todo and llm is not None:
-        tag_items(lib, todo, llm, errors)
+    if todo and tag:
+        tag_items(lib, todo, errors)
     else:
         inherit_duplicates(lib)
     news = hd_items(lib, src)
@@ -343,7 +344,7 @@ def _integrate(lib: Library, src: Source, llm: Any, errors: list[str]) -> tuple[
     return tagged, retired
 
 
-def upgrade_source(subject: str, source_id: str, *, llm: Any = None,
+def upgrade_source(subject: str, source_id: str, *, tag: bool = True,
                    errors: list[str] | None = None) -> dict[str, Any]:
     """重拉一个源。返回 {"source", "result", "height", "added", "tagged", "retired", "failed"}。
 
@@ -397,7 +398,7 @@ def upgrade_source(subject: str, source_id: str, *, llm: Any = None,
         added = _add_new(lib, s, batches)
         mark_official_duplicates(lib)
         lib.save()
-        tagged, retired = _integrate(lib, s, llm, errors)
+        tagged, retired = _integrate(lib, s, errors, tag=tag)
         s.upgraded_at = time.time()
         if height >= MIN_UPGRADE_HEIGHT:
             s.upgraded_height = height
@@ -413,7 +414,7 @@ def upgrade_source(subject: str, source_id: str, *, llm: Any = None,
     return out
 
 
-def upgrade(subjects: list[str], *, llm: Any = None, limit: int = 0,
+def upgrade(subjects: list[str], *, tag: bool = True, limit: int = 0,
             errors: list[str] | None = None,
             log_fn: Callable[[str], None] | None = None) -> dict[str, Any]:
     """按车型重拉:每台车的候选源一个一个来,源与源之间歇 `SOURCE_GAP` 秒。
@@ -433,7 +434,7 @@ def upgrade(subjects: list[str], *, llm: Any = None, limit: int = 0,
             if results and results[-1]["result"] != "skip":
                 _pause(SOURCE_GAP)  # 上一个源发过请求
             try:
-                res = upgrade_source(subject, src.id, llm=llm, errors=errors)
+                res = upgrade_source(subject, src.id, tag=tag, errors=errors)
             except Stop as stop:
                 stopped[stop.platform] = stop.detail
                 say(f"{platform} 停下:{stop.detail}")
@@ -452,7 +453,7 @@ def upgrade(subjects: list[str], *, llm: Any = None, limit: int = 0,
 # --------------------------------------------------------------------------
 # 回填
 # --------------------------------------------------------------------------
-def backfill_shots(subject: str, llm: Any, errors: list[str], *,
+def backfill_shots(subject: str, errors: list[str], *,
                    should_stop: Callable[[], bool] | None = None,
                    chunk: int = TAG_BATCH * 5) -> int:
     """给可用视频段补打景别 / 大镜头分。一块一块来:拿池锁、重新 load、打一块、存盘。
@@ -467,18 +468,18 @@ def backfill_shots(subject: str, llm: Any, errors: list[str], *,
             if not todo:
                 break
             tried.update(i.id for i in todo)
-            n += tag_shots(lib, todo, llm, errors)
+            n += tag_shots(lib, todo, errors)
     return n
 
 
-def backfill(subject: str, *, shots: bool = False, llm: Any = None,
+def backfill(subject: str, *, shots: bool = False,
              errors: list[str] | None = None,
              should_stop: Callable[[], bool] | None = None) -> dict[str, int]:
     """老池子补字段:动感总是补(不调模型);景别 / 大镜头只在 `shots` 时补(花视觉调用)。"""
     errors = errors if errors is not None else []
     out = {"motion": motion.fill_motion(subject, should_stop=should_stop), "shots": 0}
-    if shots and llm is not None:
-        out["shots"] = backfill_shots(subject, llm, errors, should_stop=should_stop)
+    if shots:
+        out["shots"] = backfill_shots(subject, errors, should_stop=should_stop)
     return out
 
 
@@ -493,25 +494,17 @@ def _subjects(payload: dict[str, Any]) -> list[str]:
     return all_subjects() if payload.get("all") else [str(payload["subject"])]
 
 
-def _llm(payload: dict[str, Any]) -> Any:
-    if payload.get("no_llm"):
-        return None
-    from .. import orchestrator
-
-    return orchestrator._llm()
-
-
 def _upgrade_job(payload: dict[str, Any]) -> dict[str, Any]:
     """重拉任务的 handler。按源幂等:中断、重试都从没做完的源 / 窗接着做。"""
-    return upgrade(_subjects(payload), llm=_llm(payload), limit=int(payload.get("limit") or 0))
+    return upgrade(_subjects(payload), tag=not payload.get("no_llm"),
+                   limit=int(payload.get("limit") or 0))
 
 
 def _backfill_job(payload: dict[str, Any]) -> dict[str, Any]:
-    llm = _llm(payload) if payload.get("shots") else None
     errors: list[str] = []
     out: dict[str, Any] = {"motion": 0, "shots": 0}
     for subject in _subjects(payload):
-        got = backfill(subject, shots=bool(payload.get("shots")), llm=llm, errors=errors)
+        got = backfill(subject, shots=bool(payload.get("shots")), errors=errors)
         out["motion"] += got["motion"]
         out["shots"] += got["shots"]
     out["errors"] = errors[:20]

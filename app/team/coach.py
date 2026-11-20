@@ -294,9 +294,9 @@ def review(now: dt.datetime | None = None, llm: Any = None) -> dict[str, Any]:
 
 
 def run() -> str:
-    from ..pipeline import orchestrator
+    from .. import team
 
-    report = review(llm=orchestrator._llm())
+    report = review(llm=team.text_llm())
     n = len(report["learnings"])
     return (f"复盘 {report['totals']['works']} 条作品,打法手册 {n} 条结论"
             + (",出了本周周报" if report.get("summary") else ""))
