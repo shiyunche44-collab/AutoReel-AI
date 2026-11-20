@@ -114,9 +114,11 @@ export const Media = ({ clip, fps, cover = true, box = null }) => {
   );
 };
 
-// classic:首刀白闪,换章 whip 带一点白;commercial 只有首刀白闪
+// classic:换章 whip 带一点白。首刀(start 0)的 flash 不画:前面没有画面,白闪就是
+// 从纯白淡入,第 0 帧整张白,信息流首帧 / 自动截图像坏片
 const Flash = ({ clip, fps, commercial }) => {
   const frame = useCurrentFrame();
+  if (clip.start <= 0) return null;
   if (clip.transition !== "flash" && (commercial || clip.transition !== "whip")) return null;
   const peak = clip.transition === "flash" ? 1 : 0.35;
   const o = interpolate(frame / fps, [0, 0.22], [peak, 0], { extrapolateRight: "clamp" });
