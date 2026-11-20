@@ -353,7 +353,7 @@ def card_backgrounds(subject: str) -> list[Path]:
     seen: set[str] = set()
     out: list[Path] = []
     for i in stills:  # 同一簇(几乎同一张)只留一张
-        if groups[i.id] not in seen:
+        if groups[i.id] not in seen and not library.plate_dirty(i):
             seen.add(groups[i.id])
             out.append(Path(library.clean_still(i)))
     return out

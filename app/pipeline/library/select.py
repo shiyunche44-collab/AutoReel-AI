@@ -262,21 +262,35 @@ BRANDED_GALLERIES = {"autohome"}
 BRANDED_PLATFORMS = ("dongchedi", "autohome")
 
 #: 抹牌算法的版本。改了检测 / 涂抹逻辑就加 1,旧缓存(`clean/` 下别的目录)自然作废。
-CLEAN_VERSION = 2
+#: v3:「汽车之家」碎成两块时只抹了前三个字,牌上剩个「家」(元UP 横评被打回);现在先并行再抹,
+#: 抹完复查,没抹干净的记 `.dirty`,不上屏
+CLEAN_VERSION = 3
+
+
+#: 看得到车牌的视角:这些图抹完还要用放宽的判据查一遍疑似牌子(斜拍、远景)。
+#: 别的视角(内饰、屏幕、局部、侧面)不查:橙色皮革、蓝色中控屏会被认成牌子
+PLATE_VIEWS = frozenset({"exterior_front", "exterior_45", "rear", "driving"})
+
+
+def _clean_paths(item: Item) -> tuple[Path, Path]:
+    src = Path(item.path)
+    dest = src.parent.parent / "clean" / f"v{CLEAN_VERSION}" / src.name
+    return dest, dest.with_suffix(".dirty")
 
 
 def clean_still(item: Item) -> str:
     """当背景用的官图:先把车牌上别家的 logo 抹掉,返回该用的那张图的路径。
 
-    抹不动的就还是原图 —— 宁可留个小 logo,也不要糊一片说不清是什么的色块。
-    抹好的版本缓存在池子的 `clean/` 目录里,同一个池子只抹一次。
+    抹好的版本缓存在池子的 `clean/` 目录里,同一个池子只抹一次。抹完复查还有残字的,
+    旁边记一个 `.dirty`(见 `plate_dirty`),取材时跳过这张。
+    抹的时候出错就还是原图(不该拦住渲染),记一条降级。
     """
     if item.kind != "still" or item.platform not in BRANDED_PLATFORMS:
         return item.path
     src = Path(item.path)
     if not src.is_file():
         return item.path
-    dest = src.parent.parent / "clean" / f"v{CLEAN_VERSION}" / src.name
+    dest, dirty_mark = _clean_paths(item)
     if dest.is_file():
         return str(dest)
     try:
@@ -285,13 +299,31 @@ def clean_still(item: Item) -> str:
         from .. import cover_art
 
         with Image.open(src) as im:
-            fixed = cover_art.scrub_watermarks(im.convert("RGB"))
+            fixed, dirty = cover_art.clean_watermarks(im.convert("RGB"),
+                                                      suspect=item.view in PLATE_VIEWS)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if dirty:
+            dirty_mark.write_text("plate residue", encoding="utf-8")
+        else:
+            dirty_mark.unlink(missing_ok=True)
         fixed.save(dest, quality=94)
         return str(dest)
     except Exception as exc:  # noqa: BLE001 - 抹不掉就用原图,不该拦住渲染
+        from ... import degrade
+
         log.warning("背景图抹水印失败(%s):%s", src.name, exc)
+        degrade.note("library.still_scrub_failed", f"{src.name}:{str(exc)[:120]}")
         return item.path
+
+
+def plate_dirty(item: Item) -> bool:
+    """这张图库静图车牌上的别家标识抹不干净(要先抹一遍才知道,结果有缓存)。"""
+    if item.kind != "still" or item.platform not in BRANDED_PLATFORMS:
+        return False
+    if not Path(item.path).is_file():
+        return False
+    clean_still(item)
+    return _clean_paths(item)[1].is_file()
 
 
 def _branded_still(item: Item) -> bool:
@@ -698,6 +730,8 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
         else:
             i = min(left, key=key)
         left.remove(i)
+        if plate_dirty(i):  # 车牌上的别家标识抹不干净:宁可换一张
+            continue
         remaining = seconds - covered
         slot_cap = clause_plan[len(out)] if len(out) < len(clause_plan) else max_piece
         slot_cap = max(FILL_MIN_PIECE, min(max_piece, slot_cap))
@@ -744,6 +778,9 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
         k = 0
         while rest > 0.05 and spare:
             i = spare[k % len(spare)]
+            if plate_dirty(i):
+                spare.remove(i)
+                continue
             k += 1
             take = min(rest, FILL_MAX_PIECE)
             out.append(Piece(item_id=i.id, kind="still", path=clean_still(i), start=0.0,
@@ -793,6 +830,8 @@ def piece_for(subject: str, picks: Sequence[Mapping[str, Any]], seconds: float, 
             raise ValueError(f"{iid} 的授权不允许当背景")
         if _hard_bad(item, hosts):
             raise ValueError(f"{iid} 有主持人出镜或硬伤,不能当背景")
+        if plate_dirty(item):
+            raise ValueError(f"{iid} 车牌上的别家标识(汽车之家 / 懂车帝)抹不干净,换一张")
         if role != "body" and (not _confirmed(item) or _third_party(item)):
             raise ValueError(f"{iid}:开头 / 结尾只能用确认是这台车的一方素材")
         remaining = seconds - covered

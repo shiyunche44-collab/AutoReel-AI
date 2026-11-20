@@ -732,6 +732,10 @@ def candidates(project_id: str, key: str, specs: Sequence[ShotSpec], *, subject:
         items = [i for i in items if i is not None and library.base_item_id(i.id) not in seen]
         if not items:
             break
+        # 车牌抹不干净的图库静图钉了也会被 piece_for 拒,不给 Claude 看(记进 seen,下一页也不再出)
+        dirty = [i for i in items if library.plate_dirty(i)]
+        seen.update(library.base_item_id(i.id) for i in dirty)
+        items = [i for i in items if i not in dirty]
         for it in items:
             seen.add(library.base_item_id(it.id))
             need, hit = match.judge(text, it, vocab) if vocab is not None else (False, "")
@@ -742,7 +746,9 @@ def candidates(project_id: str, key: str, specs: Sequence[ShotSpec], *, subject:
                         "used": used.get(it.id, 0) + used.get(library.base_item_id(it.id), 0),
                         "match": hit if need else "", "current":
                         library.base_item_id(it.id) in current_base,
-                        "frame": it.frame or (it.path if it.kind == "still" else ""),
+                        # 图库静图给抹过车牌的那张:Claude 看到的就是上屏的样子
+                        "frame": (library.clean_still(it) if it.kind == "still"
+                                  else it.frame),
                         "path": it.path})
     return {"key": key, "beat": spec.idx, "text": text, "seconds": round(seconds, 2),
             "role": role, "subject": car, "current": current, "candidates": out}

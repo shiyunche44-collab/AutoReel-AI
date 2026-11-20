@@ -104,6 +104,9 @@ from .plates import (  # noqa: E402,F401
     scrub_plate_text,
     scrub_plates,
     scrub_watermarks,
+    clean_watermarks,
+    plate_residue,
+    suspect_plates,
 )
 from .layout import (  # noqa: E402,F401
     Frame,

@@ -70,6 +70,7 @@ python run.py --port 8849       # 开发服务(.claude/launch.json 里有 dev / 
 
 - 合成前先单独混音到 `_render/mix.wav`,再让主命令映射它。**不要把 loudnorm 放回视频拼接的同一条 ffmpeg 命令**(ffmpeg 9 会丢约 3 秒的音频块)。放行前有 `render.audio_problem` 数包检查。
 - 解码完整性检查:`ffmpeg -v error -i x.mp4 -f null -`。
+- 汽车之家 / 懂车帝图库静图上屏前走 `library.clean_still`(整块牌子抹成空白牌,缓存在池子 `clean/v<CLEAN_VERSION>/`);抹完复查有残字、找不到牌边,或 `PLATE_VIEWS`(正脸 / 45° / 车尾 / 行驶)视角上有疑似歪牌的记 `.dirty`,`plate_dirty` 为真的图取材、钉选、卡片背景都不用。改抹牌逻辑要加 `CLEAN_VERSION`。车牌水印曾是成片被打回最多的原因。
 - 概念动画用 HyperFrames,需要 **node 22+**(`config.motion_node()` 会在 `NVM_HOME` 下找)。全局 node 是 16 时概念动画会静默退回数据卡。GPU 挂起时 `MOTION_BROWSER_GPU=off` 强制软渲染。
 - `motion/` 里模版只 ASCII,外部 JS(`_lib.js`、`_viz.js`)不受此限。HyperFrames 只内嵌页面内声明的字体。
 - BGM 混音对旁白的闪避曾淹没解说;现 `BGM_ENABLED` 的行为见 `render._build_audio_graph`,改动后要验证旁白相关性。

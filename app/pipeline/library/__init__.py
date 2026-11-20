@@ -214,6 +214,7 @@ from .select import (  # noqa: E402,F401
     _pool_seconds,
     _probe,
     clean_still,
+    plate_dirty,
     fill,
     is_dark,
     long_take,

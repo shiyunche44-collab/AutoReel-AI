@@ -240,6 +240,96 @@ def test_blue_plate_text_scrubbed_on_white_car():
     assert cover_art.find_plate_text(stripe) == []
 
 
+def _split_text_plate(body=(150, 20, 40)):
+    """「汽车之」+ 一段空 +「家」:字间距比闭运算能补的大,蓝字碎成两块。"""
+    im = Image.new("RGB", (800, 400), body)
+    d = ImageDraw.Draw(im)
+    d.rectangle((320, 255, 460, 305), fill=(236, 238, 242))
+    for x in list(range(340, 400, 7)) + [414, 421, 428]:
+        d.rectangle((x, 270, x + 4, 290), fill=(40, 80, 200))
+    return im
+
+
+def test_split_plate_text_scrubbed_whole():
+    """「家」单独一块近乎方形,以前过不了横长判据,抹完牌上剩个「家」(元UP 横评被打回)。"""
+    im = _split_text_plate()
+    (x0, _, x1, _), = cover_art.find_plate_text(im)
+    assert x0 <= 342 and x1 >= 430  # 一整行,连「家」一起
+    out, dirty = cover_art.clean_watermarks(im)
+    assert not dirty
+    assert min(out.getpixel((x, 280))[0] for x in range(340, 434)) > 200
+
+
+def test_slogan_line_blanked_with_plate():
+    """新版牌子蓝字下面还有一行橙字「看车·买车·用车·换车」:整块牌子抹成空白,不只抹蓝字。"""
+    im = Image.new("RGB", (800, 400), (25, 25, 28))  # 黑车
+    d = ImageDraw.Draw(im)
+    d.rectangle((320, 250, 480, 320), fill=(236, 238, 242))
+    for x in range(345, 455, 7):
+        d.rectangle((x, 262, x + 4, 284), fill=(40, 80, 200))
+    for x in range(350, 450, 5):  # 口号:细细一行橙字
+        d.rectangle((x, 296, x + 2, 304), fill=(190, 110, 50))
+    out, dirty = cover_art.clean_watermarks(im)
+    assert not dirty
+    assert min(out.getpixel((x, 300))[2] for x in range(350, 450)) > 200  # 口号(橙,B 低)也没了
+    assert out.getpixel((300, 280)) == (25, 25, 28)  # 牌外的车身不动
+
+
+def test_unbounded_blue_mark_is_dirty():
+    """白车身上的一行蓝标(HEV 之类):找不到牌子的边,不敢整块抹,算没抹干净、不上屏。"""
+    im = Image.new("RGB", (800, 400), (238, 240, 244))
+    d = ImageDraw.Draw(im)
+    for x in range(360, 440, 7):
+        d.rectangle((x, 270, x + 4, 290), fill=(40, 80, 200))
+    assert cover_art.find_plate_text(im)
+    _, dirty = cover_art.clean_watermarks(im)
+    assert dirty
+
+
+def test_plate_residue_catches_leftover_char():
+    """只抹了前半行(老算法的结果):复查认得出剩下那个字。"""
+    im = _split_text_plate()
+    first = [(340, 270, 401, 291)]
+    half = cover_art.scrub_plate_text(im, first)
+    assert cover_art.plate_residue(half, first)
+    whole = cover_art.find_plate_text(im)
+    assert not cover_art.plate_residue(cover_art.scrub_plate_text(im, whole), whole)
+
+
+def test_steep_yellow_plate_is_suspect_only_when_asked():
+    """大角度斜拍的懂车帝黄牌:透视后近乎方块,不敢抹;看得到车牌的视角判没抹干净,
+    内饰之类的视角不开这一档(橙色皮革会被认成黄牌)。"""
+    im = Image.new("RGB", (800, 400), (60, 60, 64))
+    d = ImageDraw.Draw(im)
+    d.rectangle((500, 260, 560, 316), fill=(235, 200, 40))  # 宽高比 ≈ 1.1
+    d.rectangle((510, 280, 550, 292), fill=(90, 90, 90))  # 灰字 logo
+    assert cover_art.find_yellow_plates(im) == []
+    assert cover_art.clean_watermarks(im)[1]
+    assert not cover_art.clean_watermarks(im, suspect=False)[1]
+
+
+def test_dirty_still_is_marked_and_skipped(tmp_path, monkeypatch):
+    """抹不干净的图库静图记 .dirty,plate_dirty 认它;非图库来源不查。"""
+    from app.pipeline import library
+    from app.pipeline.library import select
+
+    stills = tmp_path / "pool" / "stills"
+    stills.mkdir(parents=True)
+    _split_text_plate().save(stills / "img_a.jpg", quality=95)
+    item = library.Item(id="img_a", kind="still", path=str(stills / "img_a.jpg"), source="s",
+                        platform="autohome")
+    assert not select.plate_dirty(item)
+    monkeypatch.setattr(cover_art, "clean_watermarks", lambda im, **_: (im, True))
+    select.CLEAN_VERSION += 100  # 换个缓存目录,逼它重抹
+    try:
+        assert select.plate_dirty(item)
+        other = library.Item(id="img_a", kind="still", path=item.path, source="s",
+                             platform="official_site")
+        assert not select.plate_dirty(other)
+    finally:
+        select.CLEAN_VERSION -= 100
+
+
 def test_clean_still_cache_is_versioned(tmp_path):
     """抹牌逻辑升级后,旧的 clean/ 缓存不能接着用(旧缓存里有没抹掉的牌子)。"""
     from app.pipeline import library
