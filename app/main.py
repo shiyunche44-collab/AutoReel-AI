@@ -33,15 +33,6 @@ from .routes import library as library_routes
 from .routes import projects as projects_routes
 from .routes import publish as publish_routes
 from .routes import team as team_routes
-from .scheduler import (  # noqa: F401 - 旧代码与测试从 app.main 引用这些名字
-    AUTO_ADVANCE_STATES,
-    BACKOFF_BASE,
-    BACKOFF_MAX,
-    MAX_CONSECUTIVE_FAILURES,
-    SCHEDULER_INTERVAL,
-    Scheduler,
-    scheduler,
-)
 from .templating import BASE_DIR, templates
 from .views import ProjectNotFound, build_detail, build_summary, needs_attention
 
@@ -95,7 +86,7 @@ async def lifespan(app: FastAPI):
     # 素材清晰度体检(读缓存;低清占比顺带在后台算上)
     HEALTH["footage"] = _footage_status()
 
-    # 后台循环(调度器、任务、发布、指标、团队)。`--role web` 时不跑,交给单独的 worker 进程
+    # 后台循环(任务、发布、指标、团队)。`--role web` 时不跑,交给单独的 worker 进程
     # (见 app/background.py);all 模式下抢实例锁,抢不到说明别的进程在推进这个库,本进程只开 Web。
     if background.runs_background():
         background.start()
@@ -116,7 +107,7 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "web" / "static")), na
 async def _project_busy(request: Request, exc: ProjectBusy) -> JSONResponse:
     """项目正被别的执行流推进 → 409。
 
-    这是**预期内**的并发(后台调度器与用户手动操作撞上了),不是错误。
+    这是**预期内**的并发(Claude 会话正在推进它),不是错误。
     统一在这里转,免得每个写接口各写一遍 try/except。
     """
     return JSONResponse(status_code=409, content={"detail": str(exc)})
@@ -239,7 +230,6 @@ def project_page(request: Request, project_id: str):
         {
             "request": request,
             "p": detail,
-            "claude_driven": orchestrator.is_claude_driven(db.get_project(project_id)),
             "health": HEALTH,
             "lint": db.read_json(project_id, "lint.json", []) or [],
             "facts_report": facts_report,
@@ -279,15 +269,6 @@ async def _refresh_background(request: Request, call_next):
     return await call_next(request)
 
 
-@app.delete("/api/cooldowns/{key}")
-def clear_cooldown(key: str):
-    """人确认接口已恢复(比如手动过了验证码):解除冷却。"""
-    from .providers import cooldown
-
-    cooldown.clear(key)
-    return {"ok": True}
-
-
 @app.get("/api/degradations")
 def degradations(days: float = 7, kind: str = "", project_id: str = "", limit: int = 0):
     """降级路径汇总(按 kind);给 `kind` / `project_id` 或 `limit` 时返回明细。"""
@@ -319,16 +300,8 @@ def health():
     out["role"] = background.role()
     # 外部能力调用统计:之前完全不可见,只能靠猜额度烧在哪
     out["provider_calls"] = cli.call_stats()
-    # 调度器当前盯着的项目与失败次数
-    out["scheduler"] = {
-        "concurrency": config.PIPELINE_CONCURRENCY,
-        "prep_concurrency": config.PREP_CONCURRENCY,
-        "interval": SCHEDULER_INTERVAL,
-        "failures": db.advance_failures(),
-        "busy_projects": locks_busy_ids(),
-        "queued": sorted(scheduler._queued - scheduler._running),
-        "running": sorted(scheduler._running),
-    }
+    # 正被推进的项目(持有项目写锁:Claude 会话的 step / 后台任务)。重启前看它
+    out["pipeline"] = {"busy_projects": locks_busy_ids()}
     # 持久化后台任务:在跑的不用等它做完再重启 —— 重启后会被放回排队重跑
     out["jobs"] = {
         "runner": jobs.runner.started,

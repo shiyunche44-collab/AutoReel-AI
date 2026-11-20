@@ -1,31 +1,23 @@
 /* 工作台:Tabs、门禁操作、脚本编辑、渲染看板、状态轮询。 */
-import { $, $$, readJSON, withLoading, debounce, h, icon } from '../ui/dom.js';
+import { $, $$, readJSON, debounce, h, icon } from '../ui/dom.js';
 import { toast } from '../ui/toast.js';
-import { confirmDialog, openModal } from '../ui/modal.js';
+import { openModal } from '../ui/modal.js';
 import { initChrome, paintBadge, stateMeta } from '../ui/chrome.js';
 import { matchShot, matchFact } from '../ui/filters.js';
 import { countDirty, isDirty } from '../ui/dirty.js';
 import { loadVideo, withFallback } from '../ui/media.js';
 import { api } from '../api.js';
+import { askClaude } from '../ui/ask-claude.js';
 import { initConceptStyle } from './concept-style.js';
 import { initLookPicker } from './look-pick.js';
 import { initEditReview } from './edit-review.js';
 
 initChrome();
 
-// 门禁 A「先补素材」:后台重建素材池(重新找源 + 下载打标签)
-const rebuildBtn = $('#rebuild-library');
-if (rebuildBtn) {
-  rebuildBtn.addEventListener('click', () => withLoading(rebuildBtn, async () => {
-    try {
-      const r = await api.post(`/api/projects/${DATA.pid}/library/rebuild`);
-      toast(r.started ? '素材池已开始后台重建,完成后刷新本页查看' : (r.reason || '没有启动重建'),
-        { type: r.started ? 'success' : 'warning' });
-    } catch (err) {
-      toast(err.message, { type: 'danger' });
-    }
-  }));
-}
+// 门禁 A「先补素材」:在 Claude Code 里排一个素材池重建任务(worker 后台跑)
+$('#rebuild-library')?.addEventListener('click', () =>
+  askClaude(`python -m app.cli ops library-rebuild ${DATA.pid}`, '重建素材池'),
+);
 
 const DATA = readJSON('page-data', {});
 const PID = DATA.pid;
@@ -97,110 +89,16 @@ function reloadPreserving() {
 }
 
 // ---------------------------------------------------------------------------
-// 推进 / 门禁
+// 推进 / 门禁:都在 Claude Code 会话里做,这里的按钮只复制一句话
 // ---------------------------------------------------------------------------
-/**
- * 触发一次后端动作。返回错误消息(null = 成功);失败已经弹过提示。
- * 返回值给「门禁 A 被 lint 拦下 → 仍然继续」那条分支用。
- */
-async function act(btn, url, body, label) {
-  return withLoading(btn, async () => {
-    try {
-      const data = await api.post(url, body);
-      if (data.state && data.state !== lastState) {
-        toast(`${label}完成 · ${stateMeta(data.state).label}`);
-        lastState = data.state;
-        setTimeout(reloadPreserving, 700);
-      } else {
-        const msg = data.queued ? '已交给后台调度器,稍后自动推进'
-          : (data.waiting ? '正在等待确认' : `${label}完成`);
-        toast(data.reason || msg, { type: 'brand' });
-        refreshStatus();
-      }
-      return null;
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: `${label}失败` });
-      return err.message || '失败';
-    }
-  });
-}
+$$('[data-ask]').forEach((btn) =>
+  btn.addEventListener('click', () => askClaude(btn.dataset.ask || '', btn.dataset.askTitle || undefined)),
+);
 
-const btnAdvance = $('#btn-advance');
-if (btnAdvance)
-  btnAdvance.addEventListener('click', () => act(btnAdvance, `/api/projects/${PID}/advance`, undefined, '推进'));
-
-// 概念动画模版面板(本片有概念拍时才显示);门禁 B 上换模版会退回渲染,刷新页面跟上状态
 initLookPicker(PID);
 initEditReview(PID);
-const conceptStyle = initConceptStyle(PID, { onRerender: () => setTimeout(reloadPreserving, 700) });
-
-// 门禁 A 被 lint 拦下时,后端错误消息里的标记
-const LINT_BLOCK_MARK = '门禁 A 未放行';
-
-const btnGateA = $('#btn-gate-a');
-if (btnGateA) {
-  btnGateA.addEventListener('click', async () => {
-    if (scriptDirty()) {
-      toast('脚本还有未保存的修改,请先保存再确认', { type: 'warning' });
-      gotoTab('script');
-      return;
-    }
-    const ok = await confirmDialog({
-      title: '确认脚本与分镜?',
-      body: h(
-        'div',
-        {},
-        h('p', {}, '确认后先合成全片旁白,再按旁白时长逐拍渲染,不调用视频生成。'),
-        h('p', {}, `本项目共 ${DATA.shot_count} 个${UNIT},确认后脚本与分镜将不能再修改。`),
-        conceptStyle && conceptStyle.hasConcepts()
-          ? h('p', {}, `概念动画模版:${conceptStyle.currentName()}(审片时还能换,只重渲概念动画那几拍)`)
-          : null,
-      ),
-      confirmText: '确认并开始渲染',
-      tone: 'success',
-    });
-    if (ok) {
-      const err = await act(btnGateA, `/api/projects/${PID}/gate`, { gate: 'A' }, '确认 A');
-      // 门禁 A 被 lint 拦下(套话开场、空洞评价、没出处的数字、对比章节拿厂商口径
-      // 当论据)。改完再确认最省事,也给一个"明知有问题仍然继续"的出口。
-      if (err && err.includes(LINT_BLOCK_MARK)) {
-        const go = await confirmDialog({
-          title: '脚本还有必须修的问题',
-          body: h(
-            'div',
-            {},
-            h(
-              'p',
-              {},
-              '门禁 A 被拦下了:脚本里有机器查得出的问题(套话开场、空洞评价、没出处的数字、对比章节拿厂商口径当论据)。',
-            ),
-            h('p', {}, '改完再确认最省事 —— 确认时会自动重跑一遍检查。也可以明知有问题直接继续。'),
-          ),
-          confirmText: '仍然继续',
-          cancelText: '我去改',
-          tone: 'danger',
-        });
-        if (go) await act(btnGateA, `/api/projects/${PID}/gate`, { gate: 'A', force: true }, '确认 A');
-      }
-    }
-  });
-}
-
+initConceptStyle(PID);
 const btnGateB = $('#btn-gate-b');
-if (btnGateB) {
-  // 草稿就是成片,没有第二遍生成,也就没有分批放行
-  $('#gate-hint').textContent =
-    `共 ${DATA.total || DATA.shot_count} 拍。不满意的拍可以单独「重拍」换一组背景,全部满意后确认,直接拼接混音出成片。`;
-  btnGateB.addEventListener('click', async () => {
-    const ok = await confirmDialog({
-      title: '各拍都审过了?',
-      body: '确认后把这些拍直接拼接、混入旁白与 BGM,合成成片。不调用视频生成。',
-      confirmText: '确认并合成',
-      tone: 'success',
-    });
-    if (ok) await act(btnGateB, `/api/projects/${PID}/gate`, { gate: 'B' }, '确认 B');
-  });
-}
 
 // ---------------------------------------------------------------------------
 // 脚本编辑
@@ -210,7 +108,7 @@ const saveBtn = $('#btn-save-script');
 const savebar = $('#savebar');
 const original = new Map(scriptRows.map((r) => [r, r.querySelector('.script-text').value]));
 const thesisInput = $('#thesis-input');
-let originalThesis = thesisInput ? thesisInput.value : '';
+const originalThesis = thesisInput ? thesisInput.value : '';
 
 function autosize(ta) {
   ta.style.height = 'auto';
@@ -261,71 +159,18 @@ function updateDirty() {
   setStatus(total ? `${total} 处有未保存的修改` : '所有修改已保存', total ? null : 'check');
 }
 
-async function saveScript() {
+/** 改稿在 Claude Code 里落盘(重跑校验):把改了的段落整理成一段话复制出去。 */
+function saveScript() {
   if (!saveBtn || saveBtn.disabled) return;
-  const segments = scriptRows.map((row) => ({
-    idx: parseInt(row.dataset.idx, 10),
-    section: row.querySelector('.script-section').textContent.trim(),
-    text: row.querySelector('.script-text').value.trim(),
-    fact_refs: $$('.script-refs code', row).map((c) => c.textContent.trim()),
-  }));
-  const thesisInput = $('#thesis-input');
-  const thesis = thesisInput ? thesisInput.value.trim() : undefined;
-  await withLoading(saveBtn, async () => {
-    try {
-      const data = await api.patch(`/api/projects/${PID}/script`, { segments, thesis });
-      scriptRows.forEach((r) => original.set(r, r.querySelector('.script-text').value));
-      if (thesisInput) originalThesis = thesisInput.value;
-      updateDirty();
-      renderLint(data.issues || []);
-      toast(`已保存 ${data.segments} 段脚本`);
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: '保存失败' });
-    }
-  });
-}
-
-// 门禁 A 的预审报告:机器查得出的问题直接摆出来,人只看剩下的判断题
-function renderLint(issues) {
-  const panel = $('#lint-panel');
-  if (!panel) return;
-  const errors = issues.filter((i) => i.severity === 'error');
-  const warns = issues.filter((i) => i.severity !== 'error');
-  if (!issues.length) {
-    panel.hidden = false;
-    panel.replaceChildren(
-      h(
-        'div',
-        { class: 'lint-head tone-ok' },
-        h('strong', {}, '检查通过'),
-        h('span', { class: 'subtle small' }, '没有必须修的问题,可以确认门禁 A'),
-      ),
-    );
+  const lines = scriptRows
+    .filter((r) => r.querySelector('.script-text').value !== original.get(r))
+    .map((r) => `第 ${r.dataset.idx} 段改成:${r.querySelector('.script-text').value.trim()}`);
+  if (thesisInput && thesisInput.value !== originalThesis) lines.push(`论点改成:${thesisInput.value.trim()}`);
+  if (!lines.length) {
+    toast('没有改动', { type: 'brand', duration: 1800 });
     return;
   }
-  panel.hidden = false;
-  const line = (i) =>
-    h(
-      'div',
-      { class: 'rowline' },
-      h(
-        'span',
-        { class: `badge tone-${i.severity === 'error' ? 'danger' : 'warning'}` },
-        h('span', { class: 'dot' }),
-        i.severity === 'error' ? '错误' : '提醒',
-      ),
-      h('span', { class: 'subtle num' }, `段落 ${i.segment_idx}`),
-      h('span', { class: 'grow' }, i.message),
-    );
-  panel.replaceChildren(
-    h(
-      'div',
-      { class: 'lint-head' },
-      h('strong', {}, errors.length ? `${errors.length} 处必须修` : '没有必须修的问题'),
-      h('span', { class: 'subtle small' }, warns.length ? `另有 ${warns.length} 条提醒` : ''),
-    ),
-    h('div', { class: 'rows' }, ...issues.map(line)),
-  );
+  askClaude(`项目 ${PID} 门禁 A 改稿:\n${lines.join('\n')}`, '改稿');
 }
 
 if (scriptRows.length) {
@@ -521,40 +366,13 @@ if (flagBoxes.length) {
     // 勾选框在可点开详情的卡片里:不能让点击冒泡成"打开详情"
     box.addEventListener('click', (e) => e.stopPropagation());
     box.addEventListener('keydown', (e) => e.stopPropagation());
-    box.addEventListener('change', async () => {
-      try {
-        const r = await api.patch(`/api/projects/${PID}/review`, {
-          idxs: [Number(box.dataset.idx)],
-          flagged: box.checked,
-        });
-        paintFlags(r.flagged || []);
-      } catch (err) {
-        box.checked = !box.checked;
-        toast(err.message, { type: 'danger', title: '标记失败' });
-      }
-    });
+    box.addEventListener('change', () => paintFlags(flaggedIdxs()));
   }
 }
 if (rerenderBtn) {
-  rerenderBtn.addEventListener('click', async () => {
+  rerenderBtn.addEventListener('click', () => {
     const idxs = flaggedIdxs();
-    if (!idxs.length) return;
-    const ok = await confirmDialog({
-      title: `重拍 ${idxs.length} 拍?`,
-      body: `第 ${idxs.join('、')} 拍会换一组背景画面重新渲染,其他拍不动,不消耗生成额度。`,
-      confirmText: '重拍所选',
-      tone: 'danger',
-    });
-    if (!ok) return;
-    await withLoading(rerenderBtn, async () => {
-      try {
-        await api.post(`/api/projects/${PID}/review/rerender`, { idxs });
-        toast(`已重新排队 ${idxs.length} 拍`);
-        setTimeout(reloadPreserving, 700);
-      } catch (err) {
-        toast(err.message, { type: 'danger', title: '重拍失败' });
-      }
-    });
+    if (idxs.length) askClaude(`项目 ${PID} 门禁 B:第 ${idxs.join('、')} 拍换一组背景重拍`, '重拍所选');
   });
 }
 
@@ -642,11 +460,9 @@ function openShot(idx) {
   next.addEventListener('click', () => move(1));
   closeBtn.addEventListener('click', () => close());
   document.addEventListener('keydown', onKey);
-  el.addEventListener('click', async (e) => {
+  el.addEventListener('click', (e) => {
     const btn = /** @type {Element|null} */ (e.target).closest('.js-retry');
-    if (btn) {
-      await retryShot(btn);
-    }
+    if (btn) retryShot(btn);
   });
   render();
 }
@@ -661,24 +477,10 @@ shots.forEach((s) => {
   });
 });
 
-async function retryShot(btn) {
-  const idx = btn.dataset.idx;
-  const ok = await confirmDialog({
-    title: `重拍${UNIT} #${String(idx).padStart(2, '0')}?`,
-    body: '会给这一拍换一组背景画面重新渲染,叠加层与旁白不变,不消耗生成额度。',
-    confirmText: '重拍',
-    tone: 'danger',
-  });
-  if (!ok) return;
-  await withLoading(btn, async () => {
-    try {
-      await api.post(`/api/projects/${PID}/shots/${idx}/retry`, { stage: 'final' });
-      toast(`${UNIT} #${idx} 已重新排队`);
-      setTimeout(reloadPreserving, 700);
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: '重拍失败' });
-    }
-  });
+/** @param {Element} btn */
+function retryShot(btn) {
+  const idx = /** @type {HTMLElement} */ (btn).dataset.idx;
+  askClaude(`项目 ${PID} 门禁 B:第 ${idx} 拍换一组背景重拍`, '重拍');
 }
 
 // ---------------------------------------------------------------------------
@@ -698,282 +500,11 @@ if (copyBtn) {
 }
 
 // ---------------------------------------------------------------------------
-// 一键发布
+// 发布:选标题封面、发到哪些账号,都在 Claude Code 对话里定(发布前要你点头)
 // ---------------------------------------------------------------------------
-/**
- * 打开发布抽屉:选平台(按账号可用性置灰)、看各平台文案、可改标题、立即发。
- *
- * 文案是后端按平台规则生成的(长度、话题、免责声明都在那边统一处理),
- * 这里只做展示和微调 —— 改了会随发布任务一起存下来。
- */
-async function openPublish() {
-  let preview;
-  try {
-    preview = await api.get(`/api/projects/${PID}/publish/preview`);
-  } catch (err) {
-    toast(err.message, { type: 'danger' });
-    return;
-  }
-  const platforms = Object.values(preview.platforms || {});
-  if (!platforms.length) {
-    toast('还没有平台账号,先去分发台加一个', { type: 'warning' });
-    return;
-  }
-  const published = new Map((preview.published || []).map((p) => [p.platform, p]));
-
-  const picks = new Map();
-  const body = h('div', { class: 'pub-drawer' });
-  const packaging = packagingPanel(preview.packaging, (title) => {
-    // 选了标题:所有平台的标题框都换成它(发布时以框里的为准,仍可逐平台再改)
-    for (const pick of picks.values()) pick.titleInput.value = title;
-  });
-  body.appendChild(packaging.el);
-  body.appendChild(
-    h(
-      'p',
-      { class: 'muted small' },
-      `这个项目是${preview.aspect_label || preview.aspect},各平台都发这一版成片。`,
-    ),
-  );
-  if (preview.has_output === false) {
-    body.appendChild(h('div', { class: 'callout tone-danger' }, '成片还没生成,先出成片。'));
-  }
-
-  for (const p of platforms) {
-    const done = published.get(p.platform);
-    const check = h('input', { type: 'checkbox', class: 'pub-check' });
-    check.checked = !done || done.state === 'failed';
-    check.disabled = !p.accounts.length;
-    const titleInput = h('input', {
-      class: 'input',
-      type: 'text',
-      value: packaging.pickedTitle() || p.title || '',
-    });
-    const descInput = h('textarea', { class: 'textarea', rows: 3 });
-    descInput.value = p.description || '';
-    picks.set(p.platform, { check, titleInput, descInput, accountIds: p.accounts.map((a) => a.id) });
-
-    const stateBadge = done
-      ? h(
-          'span',
-          {
-            class: `badge tone-${done.state === 'published' ? 'success' : done.state === 'failed' ? 'danger' : 'neutral'}`,
-          },
-          done.state === 'published' ? '已发布' : done.state === 'failed' ? '上次失败' : done.state,
-        )
-      : null;
-
-    body.appendChild(
-      h(
-        'div',
-        { class: 'pub-pick-card' },
-        h(
-          'div',
-          { class: 'pub-pick-head' },
-          check,
-          h('strong', {}, p.rule.label),
-          h('span', { class: 'subtle small' }, `推荐 ${p.aspect} · ${p.accounts.length} 个账号`),
-          stateBadge,
-        ),
-        p.aspect_warning ? h('p', { class: 'small tone-warning' }, `${p.aspect_warning},仍可发布。`) : null,
-        h(
-          'label',
-          { class: 'field' },
-          h('span', { class: 'field-label' }, `标题(上限 ${p.rule.title_max} 字)`),
-          titleInput,
-        ),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '简介 / 正文'), descInput),
-        h('p', { class: 'subtle small' }, `标签:${(p.tags || []).join('、') || '(无)'}`),
-      ),
-    );
-  }
-
-  const content = h(
-    'div',
-    {},
-    h(
-      'div',
-      { class: 'modal-head' },
-      h('div', { class: 'modal-icon tone-brand' }, icon('external', 'i-lg')),
-      h(
-        'div',
-        {},
-        h('div', { class: 'modal-title' }, '一键发布'),
-        h('div', { class: 'muted small' }, preview.title || ''),
-      ),
-    ),
-    h('div', { class: 'modal-body' }, body),
-  );
-
-  const publishBtn = h('button', { class: 'btn btn-primary', type: 'button' }, '发布');
-  const cancel = h('button', { class: 'btn btn-ghost', type: 'button' }, '取消');
-  content.appendChild(h('div', { class: 'modal-foot' }, cancel, publishBtn));
-
-  const { close } = openModal(content, { size: 'modal-lg', label: '一键发布' });
-  cancel.addEventListener('click', () => close());
-  publishBtn.addEventListener('click', async () => {
-    const accountIds = [];
-    const overrides = {};
-    for (const [key, pick] of picks) {
-      if (!pick.check.checked) continue;
-      accountIds.push(...pick.accountIds);
-      overrides[key] = {
-        title: pick.titleInput.value.trim(),
-        description: pick.descInput.value.trim(),
-        tags: preview.platforms[key].tags || [],
-      };
-    }
-    if (!accountIds.length) {
-      toast('至少勾一个平台', { type: 'warning' });
-      return;
-    }
-    const ok = await confirmDialog({
-      title: '发布到这些平台?',
-      body: `共 ${accountIds.length} 个账号。发布后不可撤回,各平台会各自走一遍审核。`,
-      confirmText: '发布',
-    });
-    if (!ok) return;
-    await withLoading(publishBtn, async () => {
-      try {
-        const r = await api.post(`/api/projects/${PID}/publish`, { account_ids: accountIds, overrides });
-        const n = (r.created || []).length;
-        const s = (r.skipped || []).length;
-        toast(`已排入 ${n} 条${s ? `,跳过 ${s} 条(已发过)` : ''}`);
-        for (const w of r.warnings || []) toast(w, { type: 'warning' });
-        close();
-      } catch (err) {
-        toast(err.message, { type: 'danger' });
-      }
-    });
-  });
+function openPublish() {
+  askClaude(`项目 ${PID} 发布:先看包装(标题 / 封面),再定发到哪些账号`, '发布');
 }
-
-/**
- * 发布包装:3 个候选标题、2 版封面、置顶评论与备用回复。
- * 选择即时存到后端(发布时按它取封面、记下标题写法,数据回流后能比 A/B);
- * 标题还会同步到各平台的标题框。没有包装(老项目)时给一个「生成」按钮。
- */
-function packagingPanel(initial, onTitle) {
-  let pkg = initial;
-  const el = h('div', { class: 'pkg-card' });
-  const kindLabel = { stake: '立场', number: '数字', person: '人群' };
-
-  const copy = async (text) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast('已复制');
-    } catch {
-      toast('复制失败,手动选中复制吧', { type: 'warning' });
-    }
-  };
-  const save = async (patch) => {
-    try {
-      pkg = await api.put(`/api/projects/${PID}/packaging`, patch);
-      render();
-      return true;
-    } catch (err) {
-      toast(err.message, { type: 'danger' });
-      return false;
-    }
-  };
-  const regenerate = async (btn) => {
-    await withLoading(btn, async () => {
-      try {
-        pkg = await api.post(`/api/projects/${PID}/packaging/regenerate`);
-        render();
-        onTitle(pickedTitle());
-      } catch (err) {
-        toast(err.message, { type: 'danger' });
-      }
-    });
-  };
-  const pickedTitle = () => (pkg && pkg.titles[pkg.picked.title] ? pkg.titles[pkg.picked.title].text : '');
-
-  function render() {
-    el.replaceChildren();
-    if (!pkg) {
-      const btn = h('button', { class: 'btn btn-sm', type: 'button' }, '生成标题 / 封面文案 / 置顶评论');
-      btn.addEventListener('click', () => regenerate(btn));
-      el.appendChild(h('div', { class: 'pkg-head' }, h('strong', {}, '发布包装'), btn));
-      return;
-    }
-    const regen = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, '重新生成');
-    regen.addEventListener('click', () => regenerate(regen));
-    el.appendChild(
-      h(
-        'div',
-        { class: 'pkg-head' },
-        h('strong', {}, '发布包装'),
-        h('span', { class: 'subtle small' }, pkg.source === 'llm' ? 'AI 生成,数字已对过事实' : '模板兜底'),
-        regen,
-      ),
-    );
-
-    // 标题
-    const titles = h('div', { class: 'pkg-titles' });
-    pkg.titles.forEach((t, i) => {
-      const on = pkg.picked.title === i;
-      const row = h(
-        'button',
-        { type: 'button', class: `pkg-option${on ? ' is-on' : ''}`, 'aria-pressed': String(on) },
-        h('span', { class: 'badge tone-neutral' }, kindLabel[t.kind] || t.kind),
-        h('span', { class: 'pkg-text' }, t.text),
-        t.note ? h('span', { class: 'subtle small' }, t.note) : null,
-      );
-      row.addEventListener('click', async () => {
-        if (await save({ title: i })) onTitle(t.text);
-      });
-      titles.appendChild(row);
-    });
-    el.appendChild(titles);
-
-    // 封面
-    const covers = h('div', { class: 'pkg-covers' });
-    for (const v of ['a', 'b']) {
-      if (!pkg.covers[v]) continue;
-      const on = pkg.picked.cover === v;
-      const btn = h(
-        'button',
-        { type: 'button', class: `pkg-cover${on ? ' is-on' : ''}`, 'aria-pressed': String(on) },
-        h('img', { src: `/api/projects/${PID}/cover?variant=${v}&t=${pkg.made_at || 0}`, alt: `封面 ${v.toUpperCase()}` }),
-        h('span', { class: 'small' }, v === 'a' ? '封面 A · 标题版' : '封面 B · 大字版'),
-      );
-      btn.addEventListener('click', () => save({ cover: v }));
-      covers.appendChild(btn);
-    }
-    if (covers.children.length === 1) {
-      covers.appendChild(h('p', { class: 'subtle small' }, '这条片取不到合适的大字,只有一版封面。'));
-    }
-    el.appendChild(covers);
-
-    // 置顶评论与备用回复:发布后手动贴(平台没有开放评论接口)
-    const c = pkg.comment;
-    const copyBtn = (text) => {
-      const b = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, '复制');
-      b.addEventListener('click', () => copy(text));
-      return b;
-    };
-    el.appendChild(
-      h(
-        'div',
-        { class: 'pkg-comment' },
-        h('div', { class: 'pkg-line' }, h('span', { class: 'field-label' }, '置顶评论'), copyBtn(c.text)),
-        h('p', { class: 'pkg-text' }, c.text),
-        pkg.replies.length
-          ? h(
-              'details',
-              {},
-              h('summary', { class: 'small subtle' }, `备用回复 ${pkg.replies.length} 条`),
-              ...pkg.replies.map((r) => h('div', { class: 'pkg-line' }, h('span', { class: 'small' }, r), copyBtn(r))),
-            )
-          : null,
-      ),
-    );
-  }
-  render();
-  return { el, pickedTitle };
-}
-
 $('#btn-publish')?.addEventListener('click', openPublish);
 $('#btn-publish-out')?.addEventListener('click', openPublish);
 

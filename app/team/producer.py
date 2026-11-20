@@ -76,13 +76,9 @@ def start(item_id: str, *, background: bool = True) -> str:
 
         db.write_json(project_id, EXCLUDE_FILE, list(item["exclude"]))
     db.add_event(project_id, "team", reason=f"AI 团队按选题单开工({item_id})")
-    if background:
-        # 事实→脚本→分镜归调度器的备料通道(重启后会接着推,瞬时失败会退避重试),
-        # 这里只催它马上开始:记进 scheduler_kicks,调度器每秒取走(同进程、跨进程都一样,
-        # 也不用反向依赖调度器)。调度器没在跑时项目留在 DRAFT_INTENT,服务起来就接手
-        db.request_kick(project_id)
-    else:
+    if not background:
         _bootstrap(project_id)
+    # 后台开工时项目停在 DRAFT_INTENT,由 Claude Code 会话 `python -m app.cli step` 接着推
     return project_id
 
 
@@ -110,9 +106,8 @@ def _hold(item_id: str, state: str, reason: str) -> None:
 
 
 def _claude_driven(project: dict[str, Any] | None) -> bool:
-    from ..pipeline import orchestrator
-
-    return orchestrator.is_claude_driven(project)
+    """所有项目都由 Claude Code 会话推进,门禁交用户放行(团队迁成 skills 前的过渡)。"""
+    return True
 
 
 def pass_gate(item: dict[str, Any], state: str) -> None:

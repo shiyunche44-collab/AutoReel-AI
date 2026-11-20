@@ -10,7 +10,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from pathlib import Path
@@ -117,32 +116,22 @@ def test_raw_material_is_collected_once_when_reused(store, tmp_path, monkeypatch
 
 
 # --------------------------------------------------------------------------
-# 调度器不碰
+# 只有一种驱动:旧库里 driver='scheduler' 的项目迁移后都归 Claude
 # --------------------------------------------------------------------------
-def test_scheduler_skips_claude_driven_projects(store):
-    from app.scheduler import Scheduler
-
+def test_migration_hands_old_scheduler_projects_to_claude(store):
     row = {
-        "id": "p_c", "title": "t", "subject": "车", "category": "auto_long",
+        "id": "p_old", "title": "t", "subject": "车", "category": "auto_long",
         "theme": "buyguide", "angle": "", "subjects": [], "duration": 240,
-        "shot_count": 1, "narration_mode": "tts", "state": "DRAFT_INTENT",
+        "shot_count": 1, "narration_mode": "tts", "state": "GATE_A",
         "state_reason": None, "quota_budget": 40.0, "spent_cost": 0.0,
         "est_cost": 1.0, "created_at": 1.0, "updated_at": 1.0,
     }
     db.create_project(row)
-    db.create_project({**row, "id": "p_s"})
-    db.update_project("p_c", driver="claude")
-
-    sched = Scheduler()
-
-    async def scan():
-        sched._queue = asyncio.Queue()
-        sched._prep_queue = asyncio.Queue()
-        sched._scan()
-        sched._enqueue("p_c")
-        return sched._queued
-
-    assert asyncio.run(scan()) == {"p_s"}
+    assert db.get_project("p_old")["driver"] == "claude"  # 新建默认就是 claude
+    db.update_project("p_old", driver="scheduler")
+    db._INITIALISED = False
+    db.init_db()
+    assert db.get_project("p_old")["driver"] == "claude"
 
 
 # --------------------------------------------------------------------------
@@ -247,19 +236,6 @@ def test_cli_ask_show_and_answer_via_file(store, monkeypatch, capsys, tmp_path):
     assert out["state"] == str(State.FACTS_RESOLVED)
 
 
-def test_step_refuses_scheduler_projects(store, monkeypatch, capsys):
-    monkeypatch.setattr(intake, "run", _fake_intake)
-    _, made = _run(capsys, "new", "测试车型", "--duration", "240")
-    pid = made["project_id"]
-    _run(capsys, "adopt", pid, "--release")
-    code, out = _run(capsys, "step", pid)
-    assert code == cli.REJECTED and "adopt" in out["error"]
-
-
-
-# --------------------------------------------------------------------------
-# 选题:热点 → Claude 写 → 现有规则过滤
-# --------------------------------------------------------------------------
 def test_topics_fetch_prompt_put(store, monkeypatch, capsys):
     from app.providers import trends
 
@@ -313,11 +289,8 @@ def test_new_passes_evidence_and_roster(store, monkeypatch, capsys):
     assert seen["payload"].subjects is None
 
 
-def test_project_llm_follows_driver():
-    assert isinstance(orchestrator._project_llm({"id": "p_1", "driver": "claude"}),
-                      handoff.ClaudeHandoff)
-    assert not isinstance(orchestrator._project_llm({"id": "p_1", "driver": "scheduler"}),
-                          handoff.ClaudeHandoff)
+def test_project_llm_is_always_claude():
+    assert isinstance(orchestrator._project_llm("p_1"), handoff.ClaudeHandoff)
 
 
 # --------------------------------------------------------------------------
@@ -562,17 +535,20 @@ def test_edit_commands_need_gate_b_timeline(store, monkeypatch, capsys, tmp_path
     assert code == cli.OK and out["edit"] is None and out["state"] == str(State.GATE_A)
 
 
-def test_claude_projects_do_not_rerank_cuts_with_llm(monkeypatch):
-    sentinel = object()
-    monkeypatch.setattr(orchestrator, "_llm", lambda: sentinel)
-    assert orchestrator._edit_llm({"id": "p_1", "driver": "claude"}) is None
-    assert orchestrator._edit_llm({"id": "p_1", "driver": "scheduler"}) is sentinel
+def test_compose_never_gets_a_text_llm():
+    """剪辑取材不拿文字模型(否则 COMPOSING 会逐刀抛 NeedsClaude);要换刀由 Claude 在门禁 B 钉选。"""
+    import inspect
+
+    from app.pipeline.edit import project as edit_project
+
+    for fn in (edit_project.compose, edit_project.plan, edit_project._picker):
+        assert "llm" not in inspect.signature(fn).parameters, fn.__name__
 
 
 # --------------------------------------------------------------------------
 # Web 只看不改
 # --------------------------------------------------------------------------
-def test_web_write_routes_refuse_claude_projects(store, monkeypatch):
+def test_web_has_no_project_write_routes(store, monkeypatch):
     from fastapi.testclient import TestClient
 
     from app import main
@@ -585,28 +561,26 @@ def test_web_write_routes_refuse_claude_projects(store, monkeypatch):
         "est_cost": 1.0, "created_at": 1.0, "updated_at": 1.0,
     }
     db.create_project(row)
-    db.update_project("p_web", driver="claude")
     touched: list[str] = []
-    for name in ("confirm_gate", "advance", "rerender_beats", "swap_cut", "retry"):
+    for name in ("confirm_gate", "advance", "rerender_beats", "swap_cut", "retry", "set_budget"):
         monkeypatch.setattr(orchestrator, name, lambda *a, _n=name, **k: touched.append(_n))
 
     client = TestClient(main.app)
-    calls = [("/api/projects/p_web/gate", {"gate": "A"}),
-             ("/api/projects/p_web/advance", None),
-             ("/api/projects/p_web/review/rerender", {"idxs": [0]}),
-             ("/api/projects/p_web/edit/cuts/0:0/swap", None),
-             ("/api/projects/p_web/shots/0/retry", None),
-             ("/api/projects/p_web/packaging/regenerate", None)]
-    for url, body in calls:
-        res = client.post(url, json=body)
-        assert res.status_code == 409, url
-        assert "Claude Code" in res.json()["detail"]
+    calls = ["/api/projects", "/api/projects/p_web/gate", "/api/projects/p_web/advance",
+             "/api/projects/p_web/review/rerender", "/api/projects/p_web/edit/cuts/0:0/swap",
+             "/api/projects/p_web/shots/0/retry", "/api/projects/p_web/packaging/regenerate",
+             "/api/projects/p_web/publish", "/project/p_web/budget"]
+    for url in calls:
+        assert client.post(url, json={}).status_code in (404, 405), url
+    for url in ("/api/projects/p_web/script", "/api/projects/p_web/review",
+                "/api/projects/p_web/budget"):
+        assert client.patch(url, json={}).status_code in (404, 405), url
+    assert client.delete("/api/projects/p_web").status_code in (404, 405)
     assert touched == []
     assert client.get("/api/projects/p_web").status_code == 200  # 只读照常
     page = client.get("/project/p_web")
-    assert page.status_code == 200 and "在 Claude Code 里继续" in page.text
+    assert page.status_code == 200 and "/make-video p_web" in page.text
     assert 'id="btn-gate-a"' not in page.text
-    assert client.post("/api/projects/nope/gate", json={"gate": "A"}).status_code == 404
 
 
 def test_team_is_off_by_default():

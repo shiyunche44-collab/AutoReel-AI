@@ -336,17 +336,6 @@ def _gates(monkeypatch, fail=None):
     return calls
 
 
-def test_auto_gate_a_passes(fresh_db, monkeypatch):
-    from app.team import producer
-
-    _project(fresh_db)
-    _item(fresh_db, status="producing", project_id="p_x")
-    calls = _gates(monkeypatch)
-    producer.sync(background=False)
-    assert calls == ["A"]
-    assert not fresh_db.get_plan_item("pl_1")["hold"]
-
-
 def test_auto_gate_skips_claude_driven_projects(fresh_db, monkeypatch):
     """Claude 项目的门禁由会话自审后交用户放行,制片人不替人过闸。"""
     from app.team import producer
@@ -358,41 +347,6 @@ def test_auto_gate_skips_claude_driven_projects(fresh_db, monkeypatch):
     producer.sync(background=False)
     producer.pass_gate(fresh_db.get_plan_item("pl_1"), "GATE_A")
     assert calls == [] and not fresh_db.get_plan_item("pl_1")["hold"]
-
-
-def test_auto_gate_blocked_holds_until_state_moves(fresh_db, monkeypatch):
-    from app.team import producer
-
-    _project(fresh_db)
-    _item(fresh_db, status="producing", project_id="p_x")
-    calls = _gates(monkeypatch, fail="门禁 A 未放行:脚本还有 2 处必须修的问题")
-    producer.sync(background=False)
-    item = fresh_db.get_plan_item("pl_1")
-    assert "2 处必须修" in item["hold"] and item["hold_state"] == "GATE_A"
-    producer.sync(background=False)
-    assert calls == ["A"]  # 拦下后不反复试
-    # 人在项目页处理过,项目往前走了 → hold 自动清掉
-    fresh_db.update_project("p_x", state="DRAFT_RENDERING")
-    producer.sync(background=False)
-    assert fresh_db.get_plan_item("pl_1")["hold"] == ""
-    # 手动重试也能清
-    fresh_db.update_project("p_x", state="GATE_A")
-    producer.sync(background=False)
-    assert producer.retry_gate("pl_1")["hold"] == ""
-
-
-def test_auto_gate_b_needs_every_beat(fresh_db, monkeypatch):
-    from app.team import producer
-
-    _project(fresh_db, state="GATE_B")
-    _item(fresh_db, status="producing", project_id="p_x")
-    calls = _gates(monkeypatch)
-    monkeypatch.setattr(fresh_db, "read_json", lambda pid, name, default=None:
-                        [{"idx": 0, "duration": 5}, {"idx": 1, "duration": 4}, {"idx": 2, "duration": 0}])
-    monkeypatch.setattr(fresh_db, "get_shots", lambda pid, stage=None:
-                        [{"idx": 0, "status": "succeeded"}, {"idx": 1, "status": "failed"}])
-    producer.sync(background=False)
-    assert calls == [] and "第 2 拍" in fresh_db.get_plan_item("pl_1")["hold"]
 
 
 def test_auto_gates_switch(fresh_db, monkeypatch):
@@ -665,3 +619,13 @@ def test_monitor_pauses_once_and_resume_sticks(fresh_db):
     assert not fresh_db.get_account_health("acc1")["paused"]
     with pytest.raises(Skip):
         compliance.run()
+
+
+def test_producer_never_passes_gates(fresh_db, monkeypatch):
+    """门禁只在用户在 Claude Code 对话里同意后才过,团队不替人放行。"""
+    from app.pipeline import orchestrator
+    from app.team import producer
+
+    monkeypatch.setattr(orchestrator, "confirm_gate",
+                        lambda *a, **k: pytest.fail("producer 不该替人过门禁"))
+    producer.pass_gate({"id": "i_1", "project_id": "p_any"}, "GATE_A")

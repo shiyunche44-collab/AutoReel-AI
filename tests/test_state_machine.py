@@ -237,36 +237,39 @@ def test_confirm_gate_b_passes_the_gate(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# 后台调度器必须覆盖所有"自己会往前走"的状态
+# `cli step` 自动推进的集合必须覆盖所有"自己会往前走"的状态
 # --------------------------------------------------------------------------
 def test_scheduler_covers_every_autonomous_state():
-    """回归:调度器必须覆盖所有自动推进状态。"""
-    from app.main import AUTO_ADVANCE_STATES
+    """回归:自动推进集合必须覆盖渲染与合成。"""
+    from app.state import AUTO_STATES
+
+    AUTO_ADVANCE_STATES = {str(s) for s in AUTO_STATES}
     from app.state import State
 
     for state in (State.DRAFT_RENDERING, State.COMPOSING):
-        assert str(state) in AUTO_ADVANCE_STATES, f"调度器未覆盖 {state}"
+        assert str(state) in AUTO_ADVANCE_STATES, f"自动推进未覆盖 {state}"
 
 
 def test_scheduler_covers_every_state_that_moves_without_a_human():
-    """除了门禁、终态、配额暂停,其余状态都得有人推 —— 那个"人"只能是调度器。
+    """除了门禁、终态、配额暂停,其余状态 `cli step` 都会自己往前推。"""
+    from app.state import AUTO_STATES
 
-    门禁 A 之前的几个状态原来靠建项目时起的一次性线程推进,服务中途重启就没人接手。
-    """
-    from app.main import AUTO_ADVANCE_STATES
+    AUTO_ADVANCE_STATES = {str(s) for s in AUTO_STATES}
     from app.state import GATE_STATES, TERMINAL_STATES, State
 
     waits_for_human = GATE_STATES | TERMINAL_STATES | {State.PAUSED_BUDGET}
     for state in State:
         if state not in waits_for_human:
-            assert str(state) in AUTO_ADVANCE_STATES, f"调度器未覆盖 {state}"
+            assert str(state) in AUTO_ADVANCE_STATES, f"自动推进未覆盖 {state}"
         else:
             assert str(state) not in AUTO_ADVANCE_STATES, f"{state} 要等人,不能自动推进"
 
 
 def test_scheduler_does_not_include_gates():
     """门禁绝不能出现在自动推进集合里 —— 否则人工审核形同虚设。"""
-    from app.main import AUTO_ADVANCE_STATES
+    from app.state import AUTO_STATES
+
+    AUTO_ADVANCE_STATES = {str(s) for s in AUTO_STATES}
     from app.state import State
 
     for gate in (State.GATE_A, State.GATE_B):
@@ -274,7 +277,7 @@ def test_scheduler_does_not_include_gates():
 
 
 def test_scheduler_does_not_auto_pass_gates():
-    """advance 必须要求显式确认,调度器不传该参数。"""
+    """advance 必须要求显式确认(`step --confirm` 才传)。"""
     import inspect
 
     from app.pipeline import orchestrator

@@ -177,19 +177,21 @@ def client(env):
     return TestClient(main.app)
 
 
-def test_api_packaging_roundtrip(env, client):
+def test_api_packaging_read_and_ops_pick(env, client, capsys):
+    """Web 只读包装;选标题 / 封面走 `python -m app.cli ops pick`。"""
+    from app.cli import main as cli
+
     assert client.get("/api/projects/p_1/packaging").json() is None
+    assert cli.main(["ops", "pick", "p_1", "--title", "0"]) == cli.REJECTED  # 还没有包装
     _make_pkg(env, with_b=True)
     got = client.get("/api/projects/p_1/packaging").json()
     assert len(got["titles"]) == 3 and got["covers"] == {"a": True, "b": True}
-    put = client.put("/api/projects/p_1/packaging", json={"title": 2, "cover": "b"}).json()
-    assert put["picked"] == {"title": 2, "cover": "b"}
-    assert client.put("/api/projects/p_1/packaging", json={"title": 9}).status_code == 400
-    assert client.put("/api/projects/nope/packaging", json={"title": 0}).status_code == 404
-
-
-def test_api_pick_without_packaging_is_404(env, client):
-    assert client.put("/api/projects/p_1/packaging", json={"title": 0}).status_code == 404
+    capsys.readouterr()
+    assert cli.main(["ops", "pick", "p_1", "--title", "2", "--cover", "b"]) == cli.OK
+    assert client.get("/api/projects/p_1/packaging").json()["picked"] == {"title": 2, "cover": "b"}
+    assert cli.main(["ops", "pick", "p_1", "--title", "9"]) == cli.REJECTED
+    assert cli.main(["ops", "pick", "nope", "--title", "0"]) == cli.REJECTED
+    assert client.put("/api/projects/p_1/packaging", json={"title": 0}).status_code == 405
 
 
 def test_api_cover_variants(env, client):
@@ -199,23 +201,6 @@ def test_api_cover_variants(env, client):
     assert client.get("/api/projects/p_1/cover?variant=b").content == b"B"
     assert client.get("/api/projects/p_1/cover?variant=z").status_code == 400
     assert client.get("/api/projects/p_1/cover?ratio=3x4").status_code == 404
-
-
-def test_api_regenerate_keeps_cover_pick(env, client, monkeypatch):
-    class _LLM:
-        def structured(self, *a, **k):
-            return GOOD
-
-    monkeypatch.setattr(pk, "default_llm", lambda: _LLM())
-    db.write_json("p_1", "script.json", [{"text": "补能15分钟"}])
-    db.write_json("p_1", "facts.json", [{"id": "f", "claim": "YU7 售价 23.35 万元起", "scope": "product",
-                                        "confidence": "high", "enabled": True},
-                                       {"id": "g", "claim": "15 分钟补能 405 公里", "scope": "product",
-                                        "confidence": "high", "enabled": True}])
-    _make_pkg(env, with_b=True)
-    pk.set_picked("p_1", cover="b")
-    got = client.post("/api/projects/p_1/packaging/regenerate").json()
-    assert got["source"] == "llm" and got["picked"]["cover"] == "b"
 
 
 def test_api_preview_includes_packaging(env, client):

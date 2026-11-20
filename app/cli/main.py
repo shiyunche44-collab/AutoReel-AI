@@ -14,6 +14,7 @@ from .. import config, db
 from ..llm import handoff
 from ..llm.base import LLMOutputInvalid
 from ..state import GATE_STATES, TERMINAL_STATES, State
+from . import ops
 
 log = logging.getLogger(__name__)
 
@@ -74,28 +75,24 @@ def cmd_new(args: argparse.Namespace) -> dict[str, Any]:
         pid = orchestrator.create_project(payload)
     except orchestrator.PipelineError as exc:
         raise Rejected(str(exc)) from exc
-    db.update_project(pid, driver=orchestrator.CLAUDE_DRIVER)
     row = _project(pid)
     return {"project_id": pid, "state": row["state"], "title": row["title"],
             "aspect": row["aspect"], "duration": row["duration"], "theme": row["theme"],
             "next": f"python -m app.cli step {pid}"}
 
 
-def cmd_adopt(args: argparse.Namespace) -> dict[str, Any]:
-    from ..pipeline import orchestrator
-
-    _project(args.project)
-    driver = "scheduler" if args.release else orchestrator.CLAUDE_DRIVER
-    db.update_project(args.project, driver=driver)
-    return {"project_id": args.project, "driver": driver}
-
-
 def cmd_list(args: argparse.Namespace) -> list[dict[str, Any]]:
     rows = db.list_projects(limit=args.limit)
-    if args.claude:
-        rows = [r for r in rows if r.get("driver") == "claude"]
-    return [{k: r.get(k) for k in ("id", "title", "state", "driver", "aspect", "duration",
-                                   "updated_at")} for r in rows]
+    out = []
+    for r in rows:
+        item: dict[str, Any] = {k: r.get(k) for k in ("id", "title", "state", "aspect",
+                                                       "duration", "updated_at")}
+        if args.pending:
+            item["pending_asks"] = len(handoff.pending(str(r["id"])))
+        out.append(item)
+    if args.pending:
+        out = [i for i in out if i["pending_asks"] or i["state"] in ("GATE_A", "GATE_B")]
+    return out
 
 
 def cmd_status(args: argparse.Namespace) -> dict[str, Any]:
@@ -109,7 +106,6 @@ def cmd_status(args: argparse.Namespace) -> dict[str, Any]:
         "subject": row.get("subject"),
         "state": row.get("state"),
         "state_reason": row.get("state_reason"),
-        "driver": row.get("driver"),
         "aspect": row.get("aspect"),
         "duration": row.get("duration"),
         "spent_cost": row.get("spent_cost"),
@@ -133,9 +129,7 @@ def cmd_step(args: argparse.Namespace) -> dict[str, Any]:
     from ..pipeline import locks, orchestrator
 
     pid = args.project
-    row = _project(pid)
-    if not orchestrator.is_claude_driven(row):
-        raise Rejected("这个项目归后台调度器推进;先 `python -m app.cli adopt <pid>` 接手")
+    _project(pid)
     steps: list[dict[str, Any]] = []
     confirm = args.confirm
     for _ in range(args.max):
@@ -931,7 +925,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("project", help="项目 id(p_...)")
         return p
 
-    n = add("new", cmd_new, "建项目(归 Claude 推进)")
+    n = add("new", cmd_new, "建项目")
     n.add_argument("subject")
     n.add_argument("--duration", type=int, default=120)
     n.add_argument("--aspect", default="", help="16:9 | 9:16,空 = 品类默认")
@@ -950,12 +944,10 @@ def build_parser() -> argparse.ArgumentParser:
     n.add_argument("--subjects", action="append", default=[],
                    help="横评车单里的一台车(可多次);此时 subject 是横评标题")
 
-    a = with_pid(add("adopt", cmd_adopt, "把已有项目改归 Claude 推进(--release 还给调度器)"))
-    a.add_argument("--release", action="store_true")
-
     ls = add("list", cmd_list, "列项目")
     ls.add_argument("--limit", type=int, default=20)
-    ls.add_argument("--claude", action="store_true", help="只列归 Claude 推进的")
+    ls.add_argument("--pending", action="store_true",
+                    help="只列有待答请求或停在门禁的项目(附待答数)")
 
     st = with_pid(add("status", cmd_status, "项目状态、待答请求、最近事件"))
     st.add_argument("--events", type=int, default=8)
@@ -1068,6 +1060,9 @@ def build_parser() -> argparse.ArgumentParser:
     eu.add_argument("keys", nargs="+")
     with_pid(add("check", cmd_edit_check, "时间线体检", ed_sub))
     with_pid(add("preview", cmd_edit_preview, "当场渲一版整片预览(几分钟,可后台跑)", ed_sub))
+
+    op = add("ops", lambda a: None, "运维:删项目、改视觉包 / 预算、发布、登录、过验证码、解冷却")
+    ops.register(op.add_subparsers(dest="ops_cmd", required=True), add)
     return parser
 
 
@@ -1081,7 +1076,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         out = args.fn(args)
-    except Rejected as exc:
+    except (Rejected, ops.OpsRejected) as exc:
         _emit({"error": str(exc), "rejected": True})
         return REJECTED
     except handoff.NeedsClaude as need:

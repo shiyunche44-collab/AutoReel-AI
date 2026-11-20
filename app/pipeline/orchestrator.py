@@ -22,7 +22,6 @@ from typing import Any
 from .. import config, costs, db, degrade
 from ..categories import ProfileError, load_profile
 from ..llm import ledger
-from ..llm.ark import ArkProvider
 from ..llm.deepseek import DeepSeekProvider
 from ..llm.handoff import ClaudeHandoff
 from ..models import GateRequest, ProjectCreate, ScriptSegment, ShotSpec
@@ -50,10 +49,6 @@ LLM_REQUIRED_HINT = (
     "请在 .env 填入后重启服务。"
 )
 
-#: `projects.driver`:Claude Code 会话推进(与 `scheduler.CLAUDE_DRIVER` 同值)
-CLAUDE_DRIVER = "claude"
-
-
 class PipelineError(RuntimeError):
     """流水线无法继续。"""
 
@@ -73,18 +68,11 @@ def _llm():
     return None
 
 
-def _script_llm(default):
-    """脚本阶段用的 LLM:`SCRIPT_LLM=ark` 且方舟 Key 在 → 豆包 Seed,否则沿用 `default`。
-    Claude 驱动的项目永远由 Claude 写稿。"""
-    if isinstance(default, ClaudeHandoff):
-        return default
-    if config.SCRIPT_LLM == "ark":
-        ark = ArkProvider()
-        if ark.available():
-            return ark
-        log.warning("SCRIPT_LLM=ark 但没配 ARK_API_KEY,脚本退回默认模型")
-        degrade.note("script_llm.to_default", "SCRIPT_LLM=ark 但没配 ARK_API_KEY")
-    return default
+def _project_llm(project_id: str) -> Any:
+    """流水线的文字大脑:一律是 Claude Code 会话(请求落盘等回答,见 llm/handoff.py)。
+
+    测试替身打这里。"""
+    return ClaudeHandoff(project_id)
 
 
 def _profile(project: dict[str, Any]):
@@ -470,29 +458,17 @@ def _advance(project_id: str, *, confirmed: bool = False, force: bool = False,
     if state == State.PAUSED_BUDGET:
         return {"state": str(state), "action": "已暂停(配额)", "waiting": True}
 
-    claude = is_claude_driven(project)
+    # 文字工作一律交给 Claude Code 会话回答(见 llm/handoff.py)
     ctx = _Ctx(project_id=project_id, project=project, profile=profile, theme=theme,
                subject=subject, angle=angle, subjects=subjects, names=names,
-               llm=_project_llm(project),
+               llm=_project_llm(project_id),
                force=force, stop_event=stop_event)
     handler = STAGES.get(state)
     if handler is None:
         return {"state": str(state), "action": "无可执行步骤"}
-    if claude:
-        # 每答一题就重跑这一步:原始材料只采一次,提示词才稳定(见 intake.reuse_raw)
-        with intake.reuse_raw():
-            return handler(ctx)
-    return handler(ctx)
-
-
-def is_claude_driven(project: dict[str, Any] | None) -> bool:
-    """这个项目由 Claude Code 会话推进(文字模型调用交给会话回答,调度器不碰)。"""
-    return str((project or {}).get("driver") or "") == CLAUDE_DRIVER
-
-
-def _project_llm(project: dict[str, Any]):
-    """项目内的文字模型:Claude 项目交给会话回答,其余走 `_llm()`。"""
-    return ClaudeHandoff(str(project["id"])) if is_claude_driven(project) else _llm()
+    # 每答一题就重跑这一步:原始材料只采一次,提示词才稳定(见 intake.reuse_raw)
+    with intake.reuse_raw():
+        return handler(ctx)
 
 
 @dataclass
@@ -580,7 +556,7 @@ def _stage_facts_resolved(c: _Ctx) -> dict[str, Any]:
     plan = [s.section for s in slots]
     topic = db.read_json(project_id, "topic.json", {}) or {}
     hook = str(topic.get("hook") or "")
-    script_llm = _script_llm(llm)
+    script_llm = llm
     # 配额:脚本生成是一次长输入长输出的 LLM 调用,调用前先预留额度
     with costs.project_spend(project_id, costs.stage_reserve("script")):
         # 车评片型:写稿前先做分析,论点和章名都从这台车自己的矛盾里来
@@ -809,7 +785,7 @@ def _plan_edit(c: _Ctx, specs: Sequence[ShotSpec]) -> bool:
     try:
         edit_project.plan(project_id, specs, rows, nar, size=aspect.frame_size(c.project),
                           title=str(c.project.get("title") or ""), subject=c.subject,
-                          subjects=c.names, vocab=c.profile.vocab, llm=_edit_llm(c.project))
+                          subjects=c.names, vocab=c.profile.vocab)
     except Exception as exc:  # noqa: BLE001 —— 取材失败不拦审片,合成时再取
         log.warning("剪辑 v2 取材失败(%s)", project_id, exc_info=True)
         db.add_event(project_id, "edit_v2:plan_failed", reason=str(exc)[:300])
@@ -1134,12 +1110,6 @@ def edit_cuts(project_id: str) -> dict[str, Any]:
             "preview": edit_preview.status(project_id)}
 
 
-def _edit_llm(project: dict[str, Any]):
-    """剪辑 v2 取材复选用的文字模型。Claude 项目不逐刀问(一部片子几十刀,一刀一个请求):
-    只按排序取材,审片时 Claude 看候选拼图再钉选(`pin_cuts`)。"""
-    return None if is_claude_driven(project) else _project_llm(project)
-
-
 def _replan_edit(project_id: str, project: dict[str, Any], *, source: str,
                  swap: str = "") -> None:
     """门禁 B 上按现有取材记录重编时间线(换刀 / 钉选之后),并重写素材使用记录。调用方持锁。"""
@@ -1155,7 +1125,7 @@ def _replan_edit(project_id: str, project: dict[str, Any], *, source: str,
         edit_project.plan(project_id, specs, rows, nar, size=aspect.frame_size(project),
                           title=str(project.get("title") or ""),
                           subject=str(project.get("subject") or ""), subjects=names,
-                          vocab=profile.vocab, llm=_edit_llm(project), source=source, swap=swap)
+                          vocab=profile.vocab, source=source, swap=swap)
     explainer.materials_used(project_id, specs)
 
 

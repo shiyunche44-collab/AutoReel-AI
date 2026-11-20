@@ -5,7 +5,7 @@ description: 用 AutoReel 做一部产品解说视频，Claude Code 负责推进
 
 # make-video：Claude 驱动出片
 
-整条流水线的状态机、校验、渲染和合成都不变。区别是**所有文字模型调用都改成由你来回答**，后台调度器不碰这个项目（`projects.driver = 'claude'`）。工具层输出一律是 JSON，退出码含义如下：
+整条流水线的状态机、校验、渲染和合成都不变。区别是**所有文字模型调用都改成由你来回答**：没有后台调度器，项目只靠 `step` 往前走，Web 是只读看板。工具层输出一律是 JSON，退出码含义如下：
 
 | 码 | 含义 | 你该做什么 |
 |---|---|---|
@@ -17,7 +17,7 @@ description: 用 AutoReel 做一部产品解说视频，Claude Code 负责推进
 命令统一写成 `python -m app.cli <cmd> ...`。在 Bash 里中文参数没问题，长 JSON 先写进 scratchpad 文件再传路径（`-` 表示从 stdin 读）。
 
 ## 开工前
-1. 确认 8848 跑的是新代码：调度器认 `driver` 列要靠新代码，旧进程会抢推进。拿不准就让用户用 `scripts/restart_server.ps1 -Reason "..."` 重启，**自己别杀进程**。
+1. 确认 8848 跑的是新代码：旧进程里还有调度器，会抢推进。拿不准就让用户用 `scripts/restart_server.ps1 -Reason "..."` 重启，**自己别杀进程**。
 2. 选题和角度跟用户对齐：车型、时长、横竖屏（建好后不能改）、主题（buyguide 等）、角度一句话。还没定车型就先走 **topic** skill。
 
 ## 请求归哪个 skill（看 `needs_claude.purpose`）
@@ -92,6 +92,6 @@ Claude 项目不逐刀发取材请求，初稿按排序取材，画面由你看�
 ## 规矩
 - 门禁只在用户明确同意后才 `--confirm`。每次 `step` 最多放行一道门禁。
 - 别用 Web 的门禁按钮推进 Claude 项目，也别对它调 `/advance`。
-- 想交还给后台调度器：`python -m app.cli adopt <pid> --release`。旧项目要接手：`adopt <pid>`。
+- 原来在 Web 上点的运维操作（删项目、提额、选标题封面、发布、重试发布、登录、过验证码、清冷却）都在 `python -m app.cli ops --help`；发布一律等用户点头。
 - 你自己的 token 不进 `llm_calls` 账本；方舟的 TTS、搜索、数据集、生图照常记账（`/api/llm/usage`）。
 - 降级（概念动画退回数据卡等）记在 `/api/degradations`，审片时去看一眼。

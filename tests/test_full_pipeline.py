@@ -150,7 +150,7 @@ def _fake_compose(project_id, specs, profile, title, llm=None, subjects=()):
 def wired(monkeypatch):
     """把外界全部换成假的。"""
     llm = _FakeLLM()
-    monkeypatch.setattr(orchestrator, "_llm", lambda: llm)
+    monkeypatch.setattr(orchestrator, "_project_llm", lambda _pid: llm)
     monkeypatch.setattr(intake, "run", _fake_intake)
     monkeypatch.setattr(explainer, "time_beats", _fake_time_beats)
     monkeypatch.setattr(explainer, "render_pending", _fake_render_pending)

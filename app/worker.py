@@ -30,7 +30,7 @@ async def _serve(stop: asyncio.Event) -> int:
     if not background.start():
         log.warning("这个库已有别的进程在跑后台循环,worker 不启动")
         return EXIT_LOCKED
-    log.info("worker 已启动:调度器、后台任务、发布、指标、AI 团队")
+    log.info("worker 已启动:后台任务、发布、指标、AI 团队")
     beat = asyncio.create_task(background.heartbeat_loop(stop))
     watcher = asyncio.create_task(background.watch_stop_request(stop))
     try:

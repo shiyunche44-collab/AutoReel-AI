@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
-from .. import config, maintenance
+from .. import config
 from ..pipeline import library
 from ..providers import official
 from ..publish import browser as publish_browser
@@ -126,17 +126,3 @@ def library_frame(slug: str, item_id: str):
         raise HTTPException(status_code=404, detail="没有这一帧")
     return FileResponse(path, headers={"Cache-Control": "public, max-age=86400"})
 
-
-@router.delete("/api/library/{slug}")
-def delete_library_pool(slug: str, force: bool = False):
-    """驱逐一个素材池(删掉它的目录)。
-
-    素材池是跨项目共享的:还有项目在用这个池时会拒绝,除非 `force=true`。
-    重建一个池要重新下载 + 视觉打标签,很贵 —— 所以别把别的项目正用着的
-    池子删了。
-    """
-    lib = _load_pool(slug)
-    out = maintenance.evict_pool(lib.subject, force=force)
-    if not out.get("ok"):
-        raise HTTPException(409, str(out.get("reason") or "驱逐失败"))
-    return out

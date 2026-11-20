@@ -68,12 +68,12 @@ class _Picker:
     """`build_timeline` 的 pick 回调:按每一刀念到的半句取材,全片共享已用计数。
 
     - 记录里有这一刀(同一拍的第 n 次调用 = 第 n 刀)且还对得上:原样回放,不碰素材池;
-    - 否则新取:`library.fill(detail=半句, views=半句点到的视角)`;有文字模型且
-      `EDIT_V2_RERANK` 没关时,排序前几名再让模型按素材描述挑一次;
+    - 否则新取:`library.fill(detail=半句, views=半句点到的视角)`,按排序取;
+      要换画面由 Claude 审片时看候选拼图钉选(`pins`);
     - 每段记下 need / match / via,汇总成对题率。取到的都记进 `picks`,由 `plan` 落盘。
     """
 
-    def __init__(self, subject: str, subjects: Sequence[str], vocab: Vocab | None, llm: Any,
+    def __init__(self, subject: str, subjects: Sequence[str], vocab: Vocab | None,
                  *, saved: Mapping[str, Mapping[str, Any]], used: dict[str, int],
                  banned: set[str], swap_bans: Mapping[str, set[str]],
                  pins: Mapping[str, Mapping[str, Any]] | None = None) -> None:
@@ -94,8 +94,6 @@ class _Picker:
         self.replayed = 0
         self.fresh = 0
         self._items: dict[str, dict[str, Any]] = {}
-        self._chooser = (match.llm_chooser(llm, subject)
-                         if llm is not None and vocab is not None and match.rerank_enabled() else None)
 
     def _lookup(self, car: str, item_id: str) -> Any:
         if car not in self._items:
@@ -172,14 +170,6 @@ class _Picker:
         car = beat_subject(spec, self.subjects, self.subject)
         vocab = self.vocab
         views = match.views_for(text, vocab) if vocab is not None else set()
-        chose: list[int | None] = []
-        chooser = self._chooser
-
-        def choose(detail: str, cands: list[Any]) -> int | None:
-            k = chooser(detail, cands) if chooser else None
-            chose.append(k)
-            return k
-
         ban = self.swap_bans.get(key)
         try:
             # 换一刀:这一刀额外排除换下来的素材(嵌套会替换外层集合,所以传并集)
@@ -187,7 +177,7 @@ class _Picker:
             with ctx:
                 pieces = library.fill(car, seconds, hint=spec.view, used=self.used,
                                       recent=self.recent, detail=text, role=role,
-                                      views=views or None, choose=choose if chooser else None)
+                                      views=views or None)
         except Exception:  # noqa: BLE001 —— 一刀取不到就退回逐拍成品,不拦整片
             log.warning("第 %s 拍取材失败", spec.idx, exc_info=True)
             return []
@@ -198,14 +188,14 @@ class _Picker:
                 d["need"], d["match"] = match.judge(text, self._lookup(car, p.item_id), vocab)
                 if i > 0:
                     d["need"] = False  # 补足这一刀的后几段不计对题率
-            d["via"] = "llm" if i == 0 and chose and chose[0] is not None else "rank"
+            d["via"] = "rank"
             out.append(d)
         return out
 
 
-def _picker(subject: str, vocab: Vocab | None, llm: Any = None) -> Any:
+def _picker(subject: str, vocab: Vocab | None) -> Any:
     """一次性的取材回调(不回放、不落盘):试片脚本 / 测试直接用。"""
-    return _Picker(subject, (), vocab, llm, saved={}, used={}, banned=set(), swap_bans={})
+    return _Picker(subject, (), vocab, saved={}, used={}, banned=set(), swap_bans={})
 
 
 # --------------------------------------------------------------------------
@@ -485,7 +475,7 @@ def _beat_file(row: Mapping[str, Any] | None) -> str:
 
 def plan(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mapping[str, Any]],
          nar: Mapping[str, Any], *, size: tuple[int, int], title: str, subject: str,
-         subjects: Sequence[str] = (), vocab: Vocab | None = None, llm: Any = None,
+         subjects: Sequence[str] = (), vocab: Vocab | None = None,
          source: str = "pipeline", fresh: bool = False, swap: str = "") -> Timeline:
     """取材 + 编时间线,写 `edit_timeline.json` 并返回时间线。
 
@@ -511,7 +501,7 @@ def plan(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mapping[
     banned = {str(x) for x in db.read_json(project_id, EXCLUDE_FILE, []) or []}
     used = _seed_used(project_id, beats, subject, subjects, saved_picks, avoid)
     pins = {k: v for k, v in dict(meta.get("pins") or {}).items() if k != swap}
-    picker = _Picker(subject, subjects, vocab, llm, saved=saved_picks, used=used,
+    picker = _Picker(subject, subjects, vocab, saved=saved_picks, used=used,
                      banned=banned, swap_bans=swap_bans, pins=pins)
     lk = looks.current()
     cues = list(nar.get("cues") or [])
@@ -578,12 +568,12 @@ def set_pins(project_id: str, pins: Mapping[str, Sequence[Mapping[str, Any]]],
 
 def compose(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mapping[str, Any]],
             nar: Mapping[str, Any], *, size: tuple[int, int], title: str, subject: str,
-            output_name: str, vocab: Vocab | None = None, llm: Any = None,
+            output_name: str, vocab: Vocab | None = None,
             subjects: Sequence[str] = (), source: str = "pipeline",
             fresh: bool = False) -> render_mod.RenderResult:
     """成片:按取材记录回放出时间线(门禁 B 审过的那一组画面),渲染 + 混音。"""
     tl = plan(project_id, specs, rows, nar, size=size, title=title, subject=subject,
-              subjects=subjects, vocab=vocab, llm=llm, source=source, fresh=fresh)
+              subjects=subjects, vocab=vocab, source=source, fresh=fresh)
     stats = tl.match_stats()
     project_dir = config.project_dir(project_id)
     result = edit_render.compose(
@@ -594,7 +584,7 @@ def compose(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mappi
     )
     if stats["need"]:
         result.warnings = [f"画面对题 {stats['hit']}/{stats['need']} 刀"
-                           f"(文字模型复选 {stats['llm']} 刀,兜底 {stats['fallback']} 刀)",
+                           f"(Claude 钉选 {stats['claude']} 刀,兜底 {stats['fallback']} 刀)",
                            *(result.warnings or [])]
     return result
 

@@ -102,7 +102,7 @@ def test_advance_pauses_on_budget_and_does_not_spend(store, monkeypatch):
     store.create_project(_project(state="FACTS_RESOLVED", budget=0.0001))
     called: list[str] = []
 
-    monkeypatch.setattr(orchestrator, "_llm", lambda: object())
+    monkeypatch.setattr(orchestrator, "_project_llm", lambda _pid: object())
     monkeypatch.setattr(script_gen, "generate",
                         lambda *a, **k: called.append("generate"))
 
@@ -117,7 +117,7 @@ def test_paused_budget_is_actually_reachable(store, monkeypatch):
     from app.state import State
     store.create_project(_project(state="FACTS_RESOLVED", budget=0.0001))
     # 替身 LLM:不然没配 DEEPSEEK_API_KEY 的机器(CI)会先停在"缺 Key",走不到预算检查
-    monkeypatch.setattr(orchestrator, "_llm", lambda: object())
+    monkeypatch.setattr(orchestrator, "_project_llm", lambda _pid: object())
     monkeypatch.setattr(script_gen, "generate", lambda *a, **k: [])
     orchestrator.advance("p_budget")
     assert store.get_project("p_budget")["state"] == str(State.PAUSED_BUDGET)
@@ -125,7 +125,7 @@ def test_paused_budget_is_actually_reachable(store, monkeypatch):
 
 def test_pause_records_where_it_came_from(store, monkeypatch):
     store.create_project(_project(state="FACTS_RESOLVED", budget=0.0001))
-    monkeypatch.setattr(orchestrator, "_llm", lambda: object())
+    monkeypatch.setattr(orchestrator, "_project_llm", lambda _pid: object())
     monkeypatch.setattr(script_gen, "generate", lambda *a, **k: [])
     orchestrator.advance("p_budget")
     assert store.get_project("p_budget")["resume_state"] == "FACTS_RESOLVED"

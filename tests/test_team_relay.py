@@ -46,41 +46,6 @@ def _blocked_gate(monkeypatch):
     return calls
 
 
-def test_blocked_gate_retries_once_then_fails(fresh_db, monkeypatch):
-    from app.team import producer
-
-    _project(fresh_db)
-    _item(fresh_db)
-    calls = _blocked_gate(monkeypatch)
-    producer.sync(background=False)
-    assert calls == ["A"] and fresh_db.get_plan_item("pl_1")["hold_count"] == 1
-    producer.sync(background=False)
-    assert calls == ["A"]  # 还没到重试时间
-    fresh_db.update_plan_item("pl_1", hold_at=time.time() - 3600)
-    producer.sync(background=False)
-    item = fresh_db.get_plan_item("pl_1")
-    assert calls == ["A", "A"] and item["hold_count"] == 2 and item["status"] == "producing"
-    fresh_db.update_plan_item("pl_1", hold_at=time.time() - 3600)
-    producer.sync(background=False)
-    item = fresh_db.get_plan_item("pl_1")
-    assert calls == ["A", "A"] and item["status"] == "failed" and "连续被拦" in item["note"]
-
-
-def test_blocked_gate_waits_when_relay_off(fresh_db, monkeypatch):
-    from app import config
-    from app.team import producer
-
-    monkeypatch.setattr(config, "TEAM_AUTO_RELAY", False)
-    _project(fresh_db)
-    _item(fresh_db)
-    calls = _blocked_gate(monkeypatch)
-    producer.sync(background=False)
-    fresh_db.update_plan_item("pl_1", hold_at=time.time() - 3600)
-    producer.sync(background=False)
-    assert calls == ["A"] and fresh_db.get_plan_item("pl_1")["status"] == "producing"
-    assert producer.relay() == 0
-
-
 def test_relay_reopens_recent_failures_once(fresh_db):
     from app.team import producer
 

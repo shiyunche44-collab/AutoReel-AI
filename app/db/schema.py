@@ -467,13 +467,6 @@ CREATE TABLE IF NOT EXISTS degradations (
 );
 CREATE INDEX IF NOT EXISTS idx_degradations_at ON degradations(at);
 
--- 跨进程"催一下调度器":Web 进程建了项目 / 点了推进,调度器在 worker 进程里,
--- 内存队列够不着,就记一行;调度器每秒取走入队。
-CREATE TABLE IF NOT EXISTS scheduler_kicks (
-    project_id TEXT PRIMARY KEY,
-    at         REAL NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS project_leases (
     project_id  TEXT PRIMARY KEY,
     owner       TEXT NOT NULL,
@@ -520,16 +513,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # 画幅:16:9 | 9:16。老库的项目一律横屏 —— 与它们改造前的行为一致。
         conn.execute("ALTER TABLE projects ADD COLUMN aspect TEXT NOT NULL DEFAULT '16:9'")
     for col, ddl in (
-        # 调度器的连续失败次数与退避到期时刻(epoch 秒)。原来只在内存里:服务一重启,
-        # 退避窗口和"还差几次判死"全清零,坏项目立刻又被高频重试。
+        # 原后台调度器的连续失败次数与退避时刻。调度器已删(2026-11-20),列留着不再读写
         ("advance_failures", "INTEGER NOT NULL DEFAULT 0"),
         ("advance_retry_at", "REAL NOT NULL DEFAULT 0"),
-        # 谁推进这个项目:scheduler = 后台调度器;claude = Claude Code 会话(`python -m app.cli`),
-        # 调度器不碰它,文字模型调用交给会话回答(见 `llm/handoff.py`)
-        ("driver", "TEXT NOT NULL DEFAULT 'scheduler'"),
+        # 原来区分谁推进项目(scheduler / claude)。现在全部由 Claude Code 会话推进,列留着不再读
+        ("driver", "TEXT NOT NULL DEFAULT 'claude'"),
     ):
         if col not in _column_names(conn, "projects"):
             conn.execute(f"ALTER TABLE projects ADD COLUMN {col} {ddl}")
+    # 2026-11-20 起只有 Claude 一种驱动:老项目一并归它(未完成的接着用 `app.cli step` 推)
+    conn.execute("UPDATE projects SET driver = 'claude' WHERE driver != 'claude'")
     if "variant" not in _column_names(conn, "publications"):
         # 发布时用的标题写法 / 封面版本,数据回流后按它比 A/B。老记录是空对象。
         conn.execute("ALTER TABLE publications ADD COLUMN variant TEXT NOT NULL DEFAULT '{}'")

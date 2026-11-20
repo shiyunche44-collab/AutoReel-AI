@@ -35,7 +35,7 @@ def _project(pid: str = "p_resume", state: str = "FACTS_RESOLVED",
 
 def _pause(store, monkeypatch, budget: float = 0.0001) -> None:
     store.create_project(_project(budget=budget))
-    monkeypatch.setattr(orchestrator, "_llm", lambda: object())
+    monkeypatch.setattr(orchestrator, "_project_llm", lambda _pid: object())
     monkeypatch.setattr(script_gen, "generate", lambda *a, **k: [])
     orchestrator.advance("p_resume")
 
@@ -62,30 +62,13 @@ def test_raise_budget_works_without_pausing(store):
     assert store.get_project("p_resume")["quota_budget"] == pytest.approx(12.5)
 
 
-def test_budget_endpoint_resumes(store, monkeypatch):
-    """接口层:PATCH /api/projects/{id}/budget"""
-    from fastapi.testclient import TestClient
-
-    from app import main
+def test_ops_budget_command_resumes(store, monkeypatch, capsys):
+    """CLI 层:`python -m app.cli ops budget <pid> <额度>`(Web 只读后提额走这里)。"""
+    from app.cli import main as cli
 
     _pause(store, monkeypatch)
-    client = TestClient(main.app)
-    resp = client.patch("/api/projects/p_resume/budget", json={"budget": 30.0})
-    assert resp.status_code == 200, resp.text
-    assert store.get_project("p_resume")["state"] == str(State.FACTS_RESOLVED)
-
-
-def test_budget_form_resumes(store, monkeypatch):
-    """项目页的表单(零 JS):POST /project/{id}/budget"""
-    from fastapi.testclient import TestClient
-
-    from app import main
-
-    _pause(store, monkeypatch)
-    client = TestClient(main.app)
-    resp = client.post("/project/p_resume/budget", data={"budget": "30"},
-                        follow_redirects=False)
-    assert resp.status_code == 303, resp.text
+    assert cli.main(["ops", "budget", "p_resume", "30"]) == 0
+    assert '"resumed": true' in capsys.readouterr().out
     assert store.get_project("p_resume")["state"] == str(State.FACTS_RESOLVED)
     assert store.get_project("p_resume")["quota_budget"] == pytest.approx(30.0)
 

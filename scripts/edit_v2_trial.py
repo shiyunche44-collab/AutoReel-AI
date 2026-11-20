@@ -3,7 +3,6 @@
     python -I scripts/edit_v2_trial.py --list            # 列出能试的项目(已完成的竖屏)
     python -I scripts/edit_v2_trial.py                   # 自动挑最近一条
     python -I scripts/edit_v2_trial.py p_xxxxxxxxxxxx    # 指定项目
-    python -I scripts/edit_v2_trial.py p_xxx --no-rerank # 不让文字模型复选素材(不花 LLM 额度)
     python -I scripts/edit_v2_trial.py --landscape       # 试横屏(自动挑 / --list 都换成横屏项目)
     python -I scripts/edit_v2_trial.py p_xxx --look commercial  # 换个视觉包试(默认用项目自己的)
 
@@ -18,7 +17,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -81,7 +79,6 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("project_id", nargs="?")
     ap.add_argument("--list", action="store_true", help="列出能试的项目")
-    ap.add_argument("--no-rerank", action="store_true", help="不让文字模型复选素材")
     ap.add_argument("--landscape", action="store_true", help="试横屏项目")
     ap.add_argument("--look", choices=sorted(looks.LOOKS), help="用这个视觉包试(默认项目自己的)")
     ap.add_argument("--fresh", action="store_true",
@@ -116,9 +113,6 @@ def main() -> int:
     if not ok:
         print(f"Remotion 不可用:{why}")
         return 2
-    if args.no_rerank:
-        os.environ["EDIT_V2_RERANK"] = "0"
-
     from app.pipeline import orchestrator
     from app.pipeline.edit import project as edit_project
 
@@ -130,9 +124,8 @@ def main() -> int:
         return 2
     nar = db.read_json(pid, "narration.json", {}) or {}
     profile = load_profile(project["category"])
-    llm = None if args.no_rerank else orchestrator._llm()
     print(f"试片:{pid} {project.get('subject', '')}《{project.get('title', '')}》"
-          f",{len(specs)} 拍,文字模型复选:{'开' if llm else '关'}")
+          f",{len(specs)} 拍")
 
     _, theme = orchestrator._theme_of(project)
     names = [s["name"] for s in db.project_subjects(project)] if theme.multi else []
@@ -146,7 +139,7 @@ def main() -> int:
         result = edit_project.compose(
             pid, specs, rows, nar, size=aspect.frame_size(project),
             title=str(project.get("title") or ""), subject=str(project.get("subject") or ""),
-            output_name=OUTPUT, vocab=profile.vocab, llm=llm, subjects=names,
+            output_name=OUTPUT, vocab=profile.vocab, subjects=names,
             source="trial", fresh=args.fresh)
     spent = time.time() - t0
     project_dir = config.project_dir(pid)

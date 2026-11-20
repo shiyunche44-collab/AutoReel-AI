@@ -2,7 +2,7 @@
 
 忙 = 下面任何一样:
 
-- 调度器手里有项目(`/api/health` 的 `scheduler.busy_projects` / `running`):
+- 有项目正被推进(`/api/health` 的 `pipeline.busy_projects`,即持有项目写锁):
   正在渲染、合成或备料,杀掉会写坏 mp4、项目翻 FAILED;
 - 有发布正在上传(`publications.state = 'uploading'`):杀掉会留半截投稿;
 - 有团队角色正在跑(`team_runs.status = 'running'`):分析员、运营官开着浏览器。
@@ -88,10 +88,10 @@ def check(port: int, since: float, timeout: float) -> tuple[int, dict]:
         out["verdict"] = "unknown"
         out["reason"] = "health 不应答"
         return 2, out
-    sched = h.get("scheduler") or {}
-    projects = sorted(set(sched.get("busy_projects") or []) | set(sched.get("running") or []))
+    pipe = h.get("pipeline") or h.get("scheduler") or {}  # 老服务的字段叫 scheduler
+    projects = sorted(set(pipe.get("busy_projects") or []) | set(pipe.get("running") or []))
     out["projects"] = projects
-    # 只读 Web(没抢到调度锁)不推进、不发布,库里的 running 行不是它的
+    # 只读 Web(没抢到实例锁)不跑后台任务、不发布,库里的 running 行不是它的
     background_ok = (h.get("background") or {}).get("ok", True)
     out["background"] = background_ok
     out.update(db_busy(since) if background_ok else {"uploading": [], "team_running": []})

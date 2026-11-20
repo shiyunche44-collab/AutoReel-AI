@@ -92,7 +92,6 @@ def test_standby_server_starts_no_background_loops(data_dir, monkeypatch):
 
     monkeypatch.setattr(db, "_INITIALISED", False)
     started: list[str] = []
-    monkeypatch.setattr(main.scheduler, "start", lambda: started.append("scheduler"))
     monkeypatch.setattr(publish_service, "start", lambda: started.append("publish"))
     monkeypatch.setattr(metrics_worker, "start", lambda: started.append("metrics"))
     monkeypatch.setattr(team_scheduler, "start", lambda: started.append("team"))

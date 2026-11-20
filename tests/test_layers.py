@@ -10,7 +10,7 @@
     5  pipeline
     6  publish metrics maintenance
     7  team
-    8  scheduler views routes background worker main
+    8  views routes background worker main
 
 为什么要守:原来全靠自觉,函数里的延迟 import 有四百多处,越层引用一多就成了
 循环依赖,改一个底层模块牵动一片。`KNOWN` 是写这条测试时就存在的越层引用,
@@ -33,7 +33,7 @@ RANK = {
     "pipeline": 5,
     **dict.fromkeys(("publish", "metrics", "maintenance"), 6),
     "team": 7,
-    **dict.fromkeys(("scheduler", "views", "routes", "background", "worker", "main", "cli"), 8),
+    **dict.fromkeys(("views", "routes", "background", "worker", "main", "cli"), 8),
 }
 
 #: 已知的越层引用 "文件 -> 目标层"。只许减不许增。

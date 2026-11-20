@@ -88,7 +88,7 @@
 <section class="card">
   <div class="card-head">
     <h2>{{ m.icon("external", "i-sm") }}一键发布</h2>
-    <span class="subtle small">已发过的会自动跳过</span>
+    <span class="subtle small">点「复制发布命令」后粘贴到 Claude Code,在对话里确认才真的发;已发过的自动跳过</span>
   </div>
   <div class="card-body stack">
     {% if projects %}
@@ -102,7 +102,7 @@
     </label>
     <div class="form-row" id="batch-platforms"></div>
     <div class="row">
-      <button class="btn btn-primary" type="button" id="batch-publish">{{ m.icon("external", "i-sm") }}发布</button>
+      <button class="btn btn-primary" type="button" id="batch-publish">{{ m.icon("external", "i-sm") }}复制发布命令</button>
       <span class="subtle small" id="batch-note"></span>
     </div>
     {% else %}
@@ -110,7 +110,7 @@
       <div class="empty-icon">{{ m.icon("film", "i-lg") }}</div>
       <div class="empty-title">还没有成片</div>
       <div>先做出一条解说视频,成片之后才能发。</div>
-      <a class="btn btn-primary" href="/#create">{{ m.icon("plus", "i-sm") }}新建解说</a>
+      <a class="btn btn-primary" href="/#create">{{ m.icon("plus", "i-sm") }}开工指引</a>
     </div>
     {% endif %}
   </div>

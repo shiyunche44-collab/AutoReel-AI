@@ -32,7 +32,7 @@ python run.py --port 8849       # 开发服务(.claude/launch.json 里有 dev / 
 ## Claude 驱动的项目
 
 - 制作默认由 Claude Code 驱动:总流程在 `.claude/skills/make-video`,各环节一个 skill;工具层 `python -m app.cli`(`app/cli/main.py`,JSON 输出,退出码 0 成功 / 1 失败 / 2 被拒 / 3 要 Claude 回答)。
-- `projects.driver = 'claude'` 的项目:调度器跳过,`team/producer.py` 不替人过门禁,Web 写接口(推进、门禁、重渲、换刀、重试、重写包装)经 `routes.web_writable` 返回 409。新加会推进项目或调文字模型的 Web 接口也要过它。
+- 只有一种驱动:所有项目都由 Claude Code 会话推进(`projects.driver` 列只剩历史意义,迁移时全改成 `claude`),调度器已删,`team/producer.py` 不替人过门禁。Web 是只读看板:新路由只加 GET(账号管理和扫码登录是例外,凭据不过对话);运维写操作在 `python -m app.cli ops`。
 - 流水线里的文字模型调用对 Claude 项目会抛 `NeedsClaude`(`llm/handoff.py`),请求落盘等会话回答;别在调用点用 `except Exception` 吞掉它(它是 `BaseException`)。
 - 门禁只在用户在对话里同意后才 `step <pid> --confirm`。
 

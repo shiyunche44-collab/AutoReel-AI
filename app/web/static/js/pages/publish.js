@@ -4,6 +4,7 @@ import { toast } from '../ui/toast.js';
 import { confirmDialog } from '../ui/modal.js';
 import { initChrome } from '../ui/chrome.js';
 import { api } from '../api.js';
+import { askClaude } from '../ui/ask-claude.js';
 
 initChrome();
 
@@ -275,49 +276,25 @@ if (batchBox) {
   $('#batch-project')?.addEventListener('change', updateBatchNote);
 }
 
-$('#batch-publish')?.addEventListener('click', async (e) => {
+/* 发布会真的传到平台、不可撤回:Web 只读,复制一句 CLI 交给 Claude Code,在对话里点头后跑 */
+$('#batch-publish')?.addEventListener('click', () => {
   const project = $('#batch-project');
   const platforms = $$('.pub-check:checked').map((c) => c.value);
   if (!project || !platforms.length) {
     say('先选项目和平台', 'warning');
     return;
   }
-  const accountIds = ACCOUNTS.filter((a) => a.enabled && platforms.includes(a.platform)).map((a) => a.id);
-  const ok = await confirmDialog({
-    title: '发布到这些平台?',
-    body: `${platforms.length} 个平台、${accountIds.length} 个账号。发布后不可撤回,各平台会各自走一遍审核。`,
-    confirmText: '发布',
-  });
-  if (!ok) return;
-  await withLoading(e.currentTarget, async () => {
-    try {
-      const r = await api.post(`/api/projects/${project.value}/publish`, { account_ids: accountIds });
-      const n = (r.created || []).length;
-      const s = (r.skipped || []).length;
-      const w = (r.warnings || []).join(';');
-      say(`已排入 ${n} 条${s ? `,跳过 ${s} 条(已发过)` : ''}${w ? `。${w}` : ''}`, w ? 'warning' : undefined);
-      setTimeout(() => location.reload(), 600);
-    } catch (err) {
-      say(err.message, 'danger');
-    }
-  });
+  const ids = ACCOUNTS.filter((a) => a.enabled && platforms.includes(a.platform)).map((a) => a.id);
+  const accounts = ids.map((id) => `--account ${id}`).join(' ');
+  askClaude(`python -m app.cli ops publish ${project.value} ${accounts}`, '发布');
 });
 
 /* ---------------------------------------------------------------------------
  * 队列
  * --------------------------------------------------------------------------- */
-$('#queue-table')?.addEventListener('click', async (e) => {
+$('#queue-table')?.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act="retry"]');
-  if (!btn) return;
-  await withLoading(btn, async () => {
-    try {
-      const r = await api.post(`/api/publish/${btn.dataset.id}/retry`);
-      say(r.ok ? '已重新排队' : r.message || '重试未成功', r.ok ? 'success' : 'warning');
-      setTimeout(() => location.reload(), 600);
-    } catch (err) {
-      say(err.message, 'danger');
-    }
-  });
+  if (btn) askClaude(`python -m app.cli ops publish-retry ${btn.dataset.id}`, '重试发布');
 });
 
 /* 队列轮询:上传要几分钟,光刷新页面看不到进展 */

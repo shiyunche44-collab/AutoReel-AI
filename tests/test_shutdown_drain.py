@@ -8,13 +8,9 @@
 """
 from __future__ import annotations
 
-import asyncio
-import threading
-import time
-
 import pytest
 
-from app import config, db, main
+from app import config, db
 from app.categories import load_profile
 from app.models import ShotSpec
 from app.pipeline import explainer
@@ -110,49 +106,6 @@ def test_no_stop_signal_renders_everything(store, monkeypatch):
                                    profile=load_profile("auto_long"))
     assert calls == [0, 1]
     assert out["stage_complete"] is True
-
-
-# --------------------------------------------------------------------------
-# 调度器停机
-# --------------------------------------------------------------------------
-def test_scheduler_stop_raises_the_drain_signal():
-    """stop() 要把停机信号立起来 —— 在途的渲染靠它收手。"""
-    async def scenario() -> bool:
-        main.scheduler.start()
-        await asyncio.sleep(0.05)
-        await main.scheduler.stop()
-        return main.scheduler._drain.is_set()
-
-    assert asyncio.run(scenario()) is True
-
-
-def test_scheduler_stop_waits_for_in_flight_work(store, monkeypatch):
-    """停机要**等**在途的活收尾,而不是把线程砍掉。"""
-    store.create_project(_project())
-    started = threading.Event()
-    finished = threading.Event()
-
-    def fake_advance(pid, **kwargs):
-        started.set()
-        # 模拟一拍的耗时
-        time.sleep(0.3)
-        finished.set()
-        return {"state": "DRAFT_RENDERING", "waiting": False}
-
-    monkeypatch.setattr(main.orchestrator, "advance", fake_advance)
-
-    async def scenario() -> bool:
-        main.scheduler.start()
-        # 等 worker 真的接了活
-        for _ in range(100):
-            if started.is_set():
-                break
-            await asyncio.sleep(0.02)
-        assert started.is_set(), "worker 应当已经接了这个项目"
-        await main.scheduler.stop()
-        return finished.is_set()
-
-    assert asyncio.run(scenario()) is True, "停机应等在途的那一拍做完"
 
 
 def Path_none():  # noqa: N802 - 测试里的占位路径

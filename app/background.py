@@ -1,4 +1,4 @@
-"""后台循环(调度器、持久化任务、发布、指标、AI 团队)的起停,以及进程角色。
+"""后台循环(持久化任务、发布、指标、AI 团队)的起停,以及进程角色。
 
 **进程角色**(`AUTOREEL_ROLE`,`run.py --role` 设置):
 
@@ -8,8 +8,7 @@
 
 拆开的原因:以前重启 Web(比如让新代码生效)= 打断渲染,所以要有
 `restart_server.ps1` 的忙闲判断、看门狗、一堆"别手动杀进程"的规则。拆开后
-Web 和后台各起各停;两边只通过数据库交流(项目状态、`jobs` 表、`scheduler_kicks`
-表、项目租约),本来就是这么设计的。
+Web 和后台各起各停;两边只通过数据库交流(项目状态、`jobs` 表、项目租约),本来就是这么设计的。
 
 worker 每 `HEARTBEAT_SECONDS` 在事件循环里写一次心跳文件,Web 的健康检查和
 `ensure_server.ps1` 靠它判断 worker 活着、没卡死。
@@ -121,10 +120,9 @@ _primary = False
 def start() -> bool:
     """抢实例锁,抢到就把后台循环全部起来。返回本进程是否在跑后台循环。
 
-    必须在事件循环里调用(调度器要拿当前 loop)。
+    必须在事件循环里调用。
     """
     global _primary
-    from .main import scheduler  # 延迟导入:调度器单例挂在 app.main 上(测试从那里打桩)
     from .metrics import worker as metrics_worker
     from .publish import accounts as publish_accounts
     from .publish import service as publish_service
@@ -156,7 +154,6 @@ def start() -> bool:
         degrade.prune(90)
     except Exception:  # noqa: BLE001
         log.warning("清理模型调用账本失败", exc_info=True)
-    scheduler.start()
     jobs.runner.start()  # 持久化后台任务:上次没跑完的接着跑
     publish_accounts.import_from_file()
     publish_service.start()
@@ -169,12 +166,10 @@ async def stop() -> None:
     global _primary
     if not _primary:
         return
-    from .main import scheduler
     from .metrics import worker as metrics_worker
     from .publish import service as publish_service
     from .team import scheduler as team_scheduler
 
-    await scheduler.stop()
     jobs.runner.stop()
     publish_service.stop()
     metrics_worker.stop()

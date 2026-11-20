@@ -780,7 +780,7 @@ def compose(project_id: str, specs: Sequence[ShotSpec], profile: CategoryProfile
     # 拼接缓存按序号命名,重拍过的拍必须重新归一化
     shutil.rmtree(project_dir / "_render", ignore_errors=True)
     result = _compose_v2(project_id, specs, rows, nar, project, size, title,
-                         vocab=profile.vocab, llm=llm, subjects=subjects)
+                         vocab=profile.vocab, subjects=subjects)
     if result is None:
         from ..edit import project as edit_project
 
@@ -793,7 +793,7 @@ def compose(project_id: str, specs: Sequence[ShotSpec], profile: CategoryProfile
 
 def _compose_v2(project_id: str, specs: Sequence[ShotSpec], rows: dict, nar: dict,
                 project: dict, size: tuple[int, int], title: str, *,
-                vocab: Vocab | None = None, llm: Any = None,
+                vocab: Vocab | None = None,
                 subjects: Sequence[str] = ()) -> Any:
     """剪辑 v2(`EDIT_V2`,见 pipeline/edit/):没开返回 None;失败记一条事件也返回 None,退回旧合成。
     取材按门禁 B 前存下的时间线回放(`edit.project.plan`),审片看到的就是成片画面。"""
@@ -807,7 +807,7 @@ def _compose_v2(project_id: str, specs: Sequence[ShotSpec], rows: dict, nar: dic
         result = edit_project.compose(
             project_id, specs, rows, nar, size=size,
             title=str(project.get("title") or title), subject=str(project.get("subject") or ""),
-            output_name=aspect.output_name(project), vocab=vocab, llm=llm, subjects=subjects)
+            output_name=aspect.output_name(project), vocab=vocab, subjects=subjects)
     except Exception as exc:  # noqa: BLE001 —— 任何失败都退回旧合成,不拦出片
         _log.warning("剪辑 v2 合成失败,退回旧合成", exc_info=True)
         db.add_event(project_id, "edit_v2:fallback", reason=str(exc)[:300])

@@ -53,55 +53,18 @@
 .studio-head h1 { font-size: clamp(24px, 3.2vw, 36px); font-weight: 700; letter-spacing: -.03em; line-height: 1.25; }
 .studio-head p { margin: 10px 0 0; color: var(--text-2); font-size: 14.5px; }
 
-.composer {
-  max-width: 960px; margin: 0 auto;
-  background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--r-xl);
-  box-shadow: var(--shadow-lg);
-  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
-}
-.composer:focus-within { border-color: color-mix(in srgb, var(--text-1) 22%, transparent); }
-.composer-main { display: flex; flex-direction: column; gap: 18px; padding: 22px 24px 18px; }
-.composer-input {
-  width: 100%; padding: 2px 0; border: 0; outline: none; background: transparent;
-  font: 600 22px/1.4 var(--font); letter-spacing: -.01em; color: var(--text-1);
-}
-.composer-input::placeholder { color: var(--text-3); font-weight: 500; }
-.composer-input.is-invalid { box-shadow: inset 0 -2px 0 var(--danger); }
-.composer .input { background: var(--surface-1); }
-.composer-bar {
-  display: flex; flex-direction: column; gap: 14px; padding: 16px 24px 18px;
-  border-top: 1px solid var(--border); background: color-mix(in srgb, var(--surface-1) 55%, var(--surface-2));
-  border-radius: 0 0 var(--r-xl) var(--r-xl);
-}
-.composer-opts { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(170px, 1.2fr) minmax(280px, 2fr); gap: 14px; }
-.composer-opts .select { height: 36px; background-color: var(--surface-1); }
-.composer-opts .segmented { background: var(--surface-1); height: 36px; align-items: stretch; }
-.composer-opts .segmented label { display: grid; place-items: center; padding: 0 6px; }
-.theme-intent { margin: -4px 0 0; }
-.theme-intent:empty { display: none; }
-.composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
-.composer-adv > summary { height: 32px; }
-.composer-adv[open] { flex-basis: 100%; }
-.advanced { margin-top: 10px; max-width: 320px; }
-.variety-row { display: flex; gap: 8px; }
-.variety-row .select { flex: 1; min-width: 0; }
-.composer-submit { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-
-/* 预估 + 流程:创作区下沿的一条信息带 */
+/* 开工提示 + 流程 */
 .studio-meta {
   max-width: 960px; margin: 18px auto 0;
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px;
 }
-.est-strip, .flow-steps {
+.start-hints, .flow-steps {
   background: color-mix(in srgb, var(--surface-2) 70%, transparent); border: 1px solid var(--border);
   border-radius: var(--r-lg); padding: 14px 18px;
 }
-.est-strip-head { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 10px; }
-.est-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.est-grid .kpi-value { font-size: 18px; }
-.est-grid .kpi-label { font-size: 11.5px; }
-.est-grid .kpi-sub { font-size: 11px; }
-.sk-num { display: inline-block; width: 56px; height: 20px; vertical-align: middle; }
+.start-hints { list-style: none; margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.start-hints li { display: flex; flex-direction: column; gap: 2px; }
+.start-hints code { font-size: 12.5px; overflow-wrap: anywhere; }
 
 .flow-steps { list-style: none; margin: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; align-items: start; }
 .flow-steps li { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; position: relative; }

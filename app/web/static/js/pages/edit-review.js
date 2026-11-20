@@ -1,9 +1,9 @@
 /* 门禁 B 整片预览(剪辑 v2):成片的取材和刀口在进门禁 B 前就定好了(edit_timeline.json),
- * 这里放半尺寸预览 + 刀表。点一行跳到那一刀;「换一刀」排除这一刀现在的素材重新取,
- * 后台再出一版预览(任务在跑时轮询,出好了自动换上)。
+ * 这里放半尺寸预览 + 刀表。点一行跳到那一刀;「换一刀」/「重出预览」复制一句话,
+ * 在 Claude Code 里做(Web 只读)。预览任务在跑时轮询,出好了自动换上。
  */
-import { $, h, icon, withLoading } from '../ui/dom.js';
-import { toast } from '../ui/toast.js';
+import { $, h, icon } from '../ui/dom.js';
+import { askClaude } from '../ui/ask-claude.js';
 import { api } from '../api.js';
 
 const POLL_MS = 8000;
@@ -50,13 +50,13 @@ export function initEditReview(pid) {
         const p0 = (c.pieces || [])[0] || {};
         const swap = h(
           'button',
-          { class: 'btn btn-ghost btn-sm', type: 'button', title: '排除这一刀现在的素材,重新取一段' },
+          { class: 'btn btn-ghost btn-sm', type: 'button', title: '复制一句话,在 Claude Code 里换这一刀' },
           icon('refresh', 'i-sm'),
           '换一刀',
         );
         swap.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          withLoading(swap, () => doSwap(c.key));
+          doSwap(c.key);
         });
         return h(
           'div',
@@ -107,7 +107,7 @@ export function initEditReview(pid) {
     if (job.state === 'failed' && job.error) label.title = job.error;
     const m = st.match || {};
     $('#er-match', card).textContent = m.need
-      ? `对题 ${m.hit}/${m.need} 刀 · 文字模型复选 ${m.llm || 0} · 兜底 ${m.fallback || 0}`
+      ? `对题 ${m.hit}/${m.need} 刀 · Claude 钉选 ${m.claude || 0} · 兜底 ${m.fallback || 0}`
       : '';
     const has = !!pv.exists;
     $('#er-ph', card).classList.toggle('hidden', has);
@@ -139,28 +139,11 @@ export function initEditReview(pid) {
   }
 
   /** @param {string} key */
-  async function doSwap(key) {
-    try {
-      await api.post(`/api/projects/${pid}/edit/cuts/${encodeURIComponent(key)}/swap`, {});
-      toast('换好了,正在重出预览', { type: 'success' });
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: '换一刀失败' });
-      return;
-    }
-    await load();
+  function doSwap(key) {
+    askClaude(`项目 ${pid} 门禁 B:第 ${key} 刀换个画面`, '换一刀');
   }
 
-  const rerender = $('#er-rerender', card);
-  rerender.addEventListener('click', () =>
-    withLoading(rerender, async () => {
-      try {
-        await api.post(`/api/projects/${pid}/edit/preview`, {});
-      } catch (err) {
-        toast(err.message, { type: 'danger', title: '重出预览失败' });
-      }
-      await load();
-    }),
-  );
+  $('#er-rerender', card).addEventListener('click', () => askClaude(`项目 ${pid} 重出一版门禁 B 整片预览`, '重出预览'));
 
   load();
 }

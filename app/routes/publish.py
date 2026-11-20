@@ -17,7 +17,6 @@ from ..publish import metadata as publish_metadata
 from ..publish import service as publish_service
 from ..publish.registry import PLATFORMS, platforms_info
 from ..templating import templates
-from . import web_writable
 
 log = logging.getLogger(__name__)
 
@@ -39,17 +38,6 @@ class AccountPayload(BaseModel):
     #: 平台特定设置:B站分区 tid、YouTube 频道 ID、可见范围 …
     meta: dict[str, Any] = {}
     enabled: bool = True
-
-
-class PublishPayload(BaseModel):
-    """一次「一键发布」。"""
-
-    #: 要发到哪些账号
-    account_ids: list[str] = []
-    #: 逐平台的文案覆盖:{"bilibili": {"title": ..., "description": ..., "tags": [...]}}
-    overrides: dict[str, dict[str, Any]] | None = None
-    #: 已发过的是否重发
-    force: bool = False
 
 
 @router.get("/publish", response_class=HTMLResponse)
@@ -243,79 +231,12 @@ def _packaging_view(project_id: str) -> dict[str, Any] | None:
                           for v in packaging.COVER_VARIANTS}}
 
 
-class PackagingPick(BaseModel):
-    """选标题(序号)和 / 或封面版本;不传的不动。"""
-
-    title: int | None = None
-    cover: str | None = None
-
-
 @router.get("/api/projects/{project_id}/packaging")
 def project_packaging(project_id: str):
     """发布包装:3 个标题、2 版封面、置顶评论与备用回复。还没生成返回 null。"""
     if not db.get_project(project_id):
         raise HTTPException(404, "项目不存在")
     return _packaging_view(project_id)
-
-
-@router.put("/api/projects/{project_id}/packaging")
-def project_packaging_pick(project_id: str, payload: PackagingPick):
-    from ..pipeline import packaging
-
-    if not db.get_project(project_id):
-        raise HTTPException(404, "项目不存在")
-    try:
-        done = packaging.set_picked(project_id, title=payload.title, cover=payload.cover)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if done is None:
-        raise HTTPException(404, "还没有发布包装")
-    return _packaging_view(project_id)
-
-
-@router.post("/api/projects/{project_id}/packaging/regenerate")
-def project_packaging_regenerate(project_id: str):
-    """重新生成标题 / 评论 / 回复(约 ¥0.01);封面不重画,封面选择保留。"""
-    from ..categories import load_profile
-    from ..pipeline import packaging
-
-    project = web_writable(project_id)  # Claude 项目的包装是会话写的,别拿默认模型覆盖
-    if not db.read_json(project_id, "script.json", []):
-        raise HTTPException(400, "还没有脚本,先跑到成片")
-    profile = load_profile(project.get("category") or "auto_long")
-    packaging.ensure(project_id, profile, packaging.default_llm(), force=True)
-    return _packaging_view(project_id)
-
-
-@router.post("/api/projects/{project_id}/publish")
-def project_publish(project_id: str, payload: PublishPayload):
-    """一键发布:给每个 (账号 × 画幅) 建一条发布任务。"""
-    if not db.get_project(project_id):
-        raise HTTPException(404, "项目不存在")
-    if not payload.account_ids:
-        raise HTTPException(400, "没有选平台")
-    try:
-        result = publish_service.enqueue(
-            project_id, account_ids=payload.account_ids,
-            overrides=payload.overrides, force=payload.force)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    return {
-        "created": [publish_service.publication_view(r) for r in result["created"]],
-        "skipped": [publish_service.publication_view(r) for r in result["skipped"]],
-        "warnings": result["warnings"],
-    }
-
-
-@router.post("/api/publish/{pub_id}/retry")
-def publish_retry(pub_id: str):
-    """重试一条失败的任务。"""
-    if not db.get_publication(pub_id):
-        raise HTTPException(404, "任务不存在")
-    try:
-        return publish_service.retry(pub_id)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
 
 
 # --------------------------------------------------------------------------

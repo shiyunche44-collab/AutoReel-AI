@@ -74,8 +74,8 @@
       {%- elif p.state == 'FAILED' -%}流水线执行失败
       {%- else -%}{{ meta.label }}{%- endif -%}
     </div>
-    <div class="action-desc muted" id="gate-hint"{% if claude_driven %} data-claude="1"{% endif %}>
-      {%- if claude_driven and p.state not in ('DONE', 'PAUSED_BUDGET') -%}这个项目由 Claude Code 推进,Web 只能查看。在 Claude Code 里输入 <code>/make-video {{ p.id }}</code> 继续{% if p.state_reason %}({{ p.state_reason }}){% endif %}。
+    <div class="action-desc muted" id="gate-hint" data-claude="1">
+      {%- if p.state not in ('DONE', 'PAUSED_BUDGET', 'CANCELLED') -%}在 Claude Code 里输入 <code>/make-video {{ p.id }}</code> 继续{% if p.state_reason %}({{ p.state_reason }}){% endif %}。这个页面只读。
       {%- elif p.state_reason -%}{{ p.state_reason }}
       {%- elif p.state == 'GATE_A' -%}确认后先合成旁白,按旁白时长逐拍渲染,不调用视频生成。可以先在「脚本」里修改文案。
       {%- elif p.state == 'GATE_B' -%}各拍已渲染完成,确认后直接合成成片。
@@ -91,34 +91,23 @@
     {% endif %}
   </div>
   <div class="action-btns">
-    {% if claude_driven and p.state not in ('DONE', 'PAUSED_BUDGET') %}
-      <span class="badge" data-tip="门禁、推进、重渲、换刀都在 Claude Code 会话里做" data-tip-pos="left">{{ m.icon("zap", "i-sm") }}在 Claude Code 里继续</span>
-    {% elif p.state == 'GATE_A' %}
+    {% if p.state == 'GATE_A' %}
       <button class="btn btn-ghost" type="button" data-goto="script">{{ m.icon("pen", "i-sm") }}查看脚本</button>
-      <button class="btn btn-success btn-lg" id="btn-gate-a" type="button">{{ m.icon("check") }}确认并开始渲染</button>
     {% elif p.state == 'GATE_B' %}
       <button class="btn btn-ghost" type="button" data-goto="board">{{ m.icon("grid", "i-sm") }}查看草稿</button>
-      <button class="btn btn-success btn-lg" id="btn-gate-b" type="button">{{ m.icon("check") }}<span id="gate-b-label">确认通过,合成成片</span></button>
+      <span id="btn-gate-b" hidden></span>
     {% elif p.state == 'DONE' %}
       <button class="btn btn-ghost" type="button" data-goto="output">{{ m.icon("play", "i-sm") }}预览</button>
-      <button class="btn btn-ghost" type="button" id="btn-publish">{{ m.icon("external", "i-sm") }}一键发布</button>
+      <button class="btn btn-ghost" type="button" id="btn-publish">{{ m.icon("external", "i-sm") }}发布</button>
       <a class="btn btn-primary btn-lg" href="/api/projects/{{ p.id }}/download">{{ m.icon("download") }}下载 MP4</a>
     {% elif p.state == 'PAUSED_BUDGET' %}
-      {# 额度用尽:给一个"提额并继续"的入口。零 JS —— 普通表单提交。 #}
       <a class="btn btn-ghost" href="/project/{{ p.id }}/logs">{{ m.icon("file-text", "i-sm") }}查看日志</a>
-      <form class="budget-form" method="post" action="/project/{{ p.id }}/budget">
-        <span class="subtle small">等效用量上限</span>
-        <input class="input" type="number" name="budget" step="0.5" min="0"
-               value="{{ '%.2f' % p.quota_budget }}" aria-label="等效用量上限">
-        <button class="btn btn-primary" type="submit">{{ m.icon("refresh", "i-sm") }}提额并继续</button>
-      </form>
+      <button class="btn btn-primary" type="button" data-ask="python -m app.cli ops budget {{ p.id }} {{ '%.2f' % (p.quota_budget * 1.5) }}" data-ask-title="提额并继续">{{ m.icon("refresh", "i-sm") }}复制提额命令</button>
     {% elif meta.group == 'error' %}
       <a class="btn btn-ghost" href="/project/{{ p.id }}/logs">{{ m.icon("file-text", "i-sm") }}查看日志</a>
-      <button class="btn btn-primary" id="btn-advance" type="button">{{ m.icon("refresh", "i-sm") }}重试推进</button>
-    {% elif meta.live %}
-      <button class="btn" id="btn-advance" type="button" data-tip="不等后台调度,立即推进一步" data-tip-pos="left">{{ m.icon("zap", "i-sm") }}立即推进</button>
-    {% else %}
-      <button class="btn btn-primary" id="btn-advance" type="button">{{ m.icon("arrow-right", "i-sm") }}推进下一步</button>
+    {% endif %}
+    {% if p.state not in ('DONE', 'PAUSED_BUDGET', 'CANCELLED') %}
+      <button class="btn btn-primary" type="button" data-ask="/make-video {{ p.id }}" data-ask-title="在 Claude Code 里继续" data-tip="门禁、推进、改稿、重拍都在 Claude Code 会话里做" data-tip-pos="left">{{ m.icon("zap", "i-sm") }}复制继续命令</button>
     {% endif %}
   </div>
 </section>
@@ -298,7 +287,7 @@
   <div class="tab-panel" data-panel="script">
     <div class="panel-toolbar">
       <span class="subtle small row">
-        {% if editable %}{{ m.icon("pen", "i-sm") }}可直接编辑,保存时会重新校验数字型陈述的事实引用
+        {% if editable %}{{ m.icon("pen", "i-sm") }}可在这里改,点「复制改稿」交给 Claude Code 落盘并重新校验事实引用
         {% else %}{{ m.icon("info", "i-sm") }}只有「确认 A」之前可以编辑脚本{% endif %}
       </span>
       <span class="subtle small num" id="script-total"></span>
@@ -349,7 +338,7 @@
     <div class="savebar" id="savebar">
       <span class="savebar-status" id="save-status">{% if editable %}{{ m.icon("check", "i-sm") }}所有修改已保存{% else %}只读{% endif %}</span>
       <button class="btn btn-primary" id="btn-save-script" type="button" {% if not editable %}disabled{% endif %}>
-        {{ m.icon("save", "i-sm") }}保存脚本<span class="kbd hide-sm">Ctrl S</span>
+        {{ m.icon("save", "i-sm") }}复制改稿<span class="kbd hide-sm">Ctrl S</span>
       </button>
     </div>
     {% endif %}
@@ -509,7 +498,7 @@
         {% endif %}
         <div class="stack-sm">
           <a class="btn btn-primary btn-lg" href="/api/projects/{{ p.id }}/download">{{ m.icon("download") }}下载 MP4</a>
-          <button class="btn" type="button" id="btn-publish-out">{{ m.icon("external", "i-sm") }}一键发布</button>
+          <button class="btn" type="button" id="btn-publish-out">{{ m.icon("external", "i-sm") }}发布</button>
           <button class="btn" type="button" id="btn-copy-link">{{ m.icon("copy", "i-sm") }}复制下载链接</button>
         </div>
         {% include "_output_style.html" %}

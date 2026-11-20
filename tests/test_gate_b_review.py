@@ -120,19 +120,16 @@ def test_single_retry_clears_its_flag(gate_b):
     assert orchestrator.review_progress(gate_b)["flagged"] == [2]
 
 
-def test_review_routes(gate_b):
+def test_review_routes_are_read_only(gate_b):
+    """Web 只读:能看标记,标记 / 重拍走 Claude Code(`rerender`)。"""
     from fastapi.testclient import TestClient
 
     from app import main
 
     client = TestClient(main.app)
-    resp = client.patch(f"/api/projects/{gate_b}/review", json={"idxs": [1, 2]})
-    assert resp.status_code == 200 and resp.json() == {"flagged": [1, 2]}
-    assert client.get(f"/api/projects/{gate_b}/review").json()["flagged"] == [1, 2]
-    assert client.patch(f"/api/projects/{gate_b}/review", json={"idxs": [99]}).status_code == 400
-    assert client.post(f"/api/projects/{gate_b}/review/rerender", json={"idxs": []}).status_code == 400
-    with locks.project_lock(gate_b):
-        busy = client.post(f"/api/projects/{gate_b}/review/rerender", json={"idxs": [1]})
-    assert busy.status_code == 409
-    ok = client.post(f"/api/projects/{gate_b}/review/rerender", json={"idxs": [1, 2]})
-    assert ok.status_code == 200 and ok.json() == {"rerender": [1, 2]}
+    assert client.get(f"/api/projects/{gate_b}/review").json()["flagged"] == []
+    assert client.patch(f"/api/projects/{gate_b}/review", json={"idxs": [1]}).status_code == 405
+    assert client.post(f"/api/projects/{gate_b}/review/rerender",
+                       json={"idxs": [1]}).status_code in (404, 405)
+
+

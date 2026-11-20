@@ -13,7 +13,7 @@
 {% endblock %}
 
 {% block main %}
-{% set env_bad = not health.ffmpeg.ok or not health.connector.ok or not health.llm.active %}
+{% set env_bad = not health.ffmpeg.ok or not health.connector.ok %}
 {% if env_bad %}
 <details class="callout tone-danger env-alert" open>
   <summary class="row-between">
@@ -23,7 +23,6 @@
   <ul>
     {% if not health.ffmpeg.ok %}<li><strong>ffmpeg</strong>:{{ health.ffmpeg.message }} <span class="subtle">· 安装 ffmpeg 并确保在 PATH 中</span></li>{% endif %}
     {% if not health.connector.ok %}<li><strong>生成通道</strong>:{{ health.connector.message }} <span class="subtle">· 检查 .env 中的 ARK_API_KEY</span></li>{% endif %}
-    {% if not health.llm.active %}<li><strong>LLM</strong>:未配置可用的模型 Key,脚本生成与提示词编译无法工作 <span class="subtle">· 在 .env 中配置 ARK_API_KEY(TEXT_LLM=deepseek 时配 DEEPSEEK_API_KEY)</span></li>{% endif %}
   </ul>
 </details>
 {% endif %}
@@ -45,17 +44,16 @@
 </div>
 {% endif %}
 
-{# 这个库已有别的服务在跑后台循环:本服务只开 Web。不说清楚的话,在这里建的项目
-   "不动"看上去就像卡死了。 #}
+{# 这个库的后台循环(素材池构建等持久化任务、发布、指标)不在本进程:说清楚,免得以为卡死 #}
 {% if health.background is defined and not health.background.ok and health.background.mode == 'web' %}
 <div class="callout tone-warning">
-  <span class="row">{{ m.icon("alert-triangle") }}<strong>后台进程没在跑:项目不会推进,也不发布、不跑 AI 团队</strong></span>
-  <p class="subtle small">本服务只开 Web,推进项目的是单独的后台进程(worker){% if health.background.worker.age is defined %},它的心跳已停 {{ health.background.worker.age|round|int }} 秒{% endif %}。看门狗(ensure_server.ps1)每 5 分钟检查一次会把它拉起;也可以手动运行 <code>python run.py --role worker</code>。在这里建的项目和确认的门禁不会丢,后台进程起来后接着推。</p>
+  <span class="row">{{ m.icon("alert-triangle") }}<strong>后台进程没在跑:素材池构建、定时发布会停下</strong></span>
+  <p class="subtle small">本服务只开 Web,后台任务由单独的 worker 进程跑{% if health.background.worker.age is defined %},它的心跳已停 {{ health.background.worker.age|round|int }} 秒{% endif %}。看门狗(ensure_server.ps1)每 5 分钟检查一次会把它拉起;也可以手动运行 <code>python run.py --role worker</code>。</p>
 </div>
 {% elif health.background is defined and not health.background.ok %}
 <div class="callout tone-warning">
-  <span class="row">{{ m.icon("alert-triangle") }}<strong>只读服务:这个库已有另一个服务在推进项目{% if health.background.owner.pid %}(进程 {{ health.background.owner.pid }}){% endif %}</strong></span>
-  <p class="subtle small">本服务不推进项目、不发布、不跑 AI 团队;在这里建的项目和确认的门禁由那个服务接手。要让本服务接管,先停掉那个服务再重启本服务。</p>
+  <span class="row">{{ m.icon("alert-triangle") }}<strong>只读服务:这个库的后台任务由另一个服务在跑{% if health.background.owner.pid %}(进程 {{ health.background.owner.pid }}){% endif %}</strong></span>
+  <p class="subtle small">本服务只看不跑后台任务。</p>
 </div>
 {% endif %}
 
@@ -82,156 +80,22 @@
 <section class="studio" id="create">
   <div class="studio-head">
     <span class="eyebrow">{{ m.icon("sparkles", "i-sm") }}AI 解说视频 · 事实可溯源</span>
-    <h1>把一个选题,变成一支专业解说短片</h1>
-    <p>事实采集、脚本、分镜全自动完成;所有会消耗额度的步骤,都等你确认后才开始。</p>
+    <h1>在 Claude Code 里开工,这里看进度</h1>
+    <p>选题、事实、写稿、分镜、审片都由 Claude Code 会话完成;所有会消耗额度的步骤和门禁,都等你在对话里点头。这个页面只读。</p>
   </div>
-
-  <form id="create-form" class="composer" novalidate>
-    <div class="composer-main">
-      <div class="field">
-        <label class="field-label" for="subject">选题 / 车型</label>
-        <input class="composer-input" id="subject" name="subject" required autocomplete="off"
-               placeholder="例:比亚迪汉 EV 2026 款">
-        <span class="field-help" id="subject-help">尽量写全品牌、车型和年款,事实采集会更准。</span>
-      </div>
-
-      <div class="field">
-        <label class="field-label" for="angle">选题角度 <span class="subtle" id="angle-tag">可选</span></label>
-        <input class="input" id="angle" name="angle" maxlength="120" autocomplete="off"
-               placeholder="例:月销破 3 万背后,它到底赢在哪 —— 留空则按内容方向常规讲">
-        <span class="field-help" id="angle-help">填了会额外检索相关近期新闻,开场和标题围绕这个角度来写。</span>
-      </div>
-
-      <div class="field">
-        <label class="field-label" for="owner-notes">我的亲身体验 <span class="subtle">可选</span></label>
-        <textarea class="input" id="owner-notes" name="owner_notes" rows="3" maxlength="2000"
-                  placeholder="开过或坐过才填,一行一条。例:开了两周通勤,方向很轻,过减速带有点颠"></textarea>
-        <span class="field-help">只有写在这里的内容,稿子才能说「我开过」。不填就只转述车主和媒体。</span>
-      </div>
-
-      <div class="field hidden" id="roster-field">
-        <span class="field-label">车单 <span class="subtle" id="roster-count"></span></span>
-        <div class="roster" id="roster"></div>
-        <div class="row roster-actions">
-          <button type="button" class="btn btn-ghost btn-sm" id="roster-add">{{ m.icon("plus", "i-sm") }}加一台车</button>
-          <span class="field-help" id="roster-help">每台车各采各的事实、各建一个素材池,每台车一章。分组(如价位段)只做标注,可留空。</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="composer-bar">
-      <div class="composer-opts">
-        <div class="field">
-          <label class="field-label" for="category-select">品类</label>
-          <select class="select" name="category" id="category-select">
-            {% for c in categories %}
-            <option value="{{ c.name }}" {% if c.skeleton %}disabled{% endif %}>
-              {{ c.label }}{% if c.skeleton %}(即将支持){% endif %}
-            </option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field" id="theme-field">
-          <label class="field-label" for="theme-select">内容方向</label>
-          <select class="select" name="theme" id="theme-select">
-            {% for t in themes %}
-            <option value="{{ t.name }}" title="{{ t.intent }}">{{ t.label }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div class="field opt-aspect">
-          <span class="field-label">画幅</span>
-          <div class="segmented" role="radiogroup" aria-label="画幅" id="aspect-group">
-            <input type="radio" name="aspect" id="aspect-landscape" value="16:9" checked>
-            <label for="aspect-landscape">横版 16:9</label>
-            <input type="radio" name="aspect" id="aspect-portrait" value="9:16">
-            <label for="aspect-portrait">竖版 9:16</label>
-          </div>
-        </div>
-        <div class="field opt-duration">
-          <span class="field-label">时长</span>
-          <div class="segmented" role="radiogroup" aria-label="时长" id="duration-group">
-            {% for d in durations %}
-            <input type="radio" name="duration" id="dur-{{ d }}" value="{{ d }}" {% if loop.first %}checked{% endif %}>
-            <label for="dur-{{ d }}">{{ d }} 秒</label>
-            {% endfor %}
-          </div>
-        </div>
-      </div>
-      <p class="field-help theme-intent" id="theme-intent"></p>
-
-      <div class="composer-foot">
-        <details class="disclosure composer-adv">
-          <summary>{{ m.icon("sliders", "i-sm") }}高级设置</summary>
-          <div class="field advanced" id="variety-field">
-            <span class="field-label">开头 / 结尾写法 <span class="subtle">默认自动,避开最近几条用过的</span></span>
-            <div class="variety-row">
-              <select class="select" name="opening" id="opening-select" aria-label="开头写法"></select>
-              <select class="select" name="ending" id="ending-select" aria-label="结尾写法"></select>
-            </div>
-          </div>
-          <div class="field advanced">
-            <label class="field-label" for="quota_budget">配额节流上限 <span class="subtle">等效美元</span></label>
-            <input class="input" id="quota_budget" name="quota_budget" type="number" step="0.01" min="0" placeholder="留空则按时长自动设定">
-            <span class="field-help">达到上限后项目会自动暂停,不会继续消耗额度。</span>
-          </div>
-        </details>
-        <div class="composer-submit">
-          <span class="subtle small hide-sm">创建后自动跑到「确认 A」并停下等你</span>
-          <button class="btn btn-primary btn-lg" type="submit" id="create-btn">
-            {{ m.icon("arrow-right") }}创建并开始采集
-          </button>
-        </div>
-      </div>
-    </div>
-  </form>
-
-  <div class="studio-meta" aria-live="polite">
-    <div class="est-strip">
-      <div class="est-strip-head"><span class="row">{{ m.icon("activity", "i-sm") }}本次预估</span><span class="subtle" id="est-dur">—</span></div>
-      <div class="est-grid">
-        <div class="kpi"><span class="kpi-label">{{ m.icon("film", "i-sm") }}节拍数</span><span class="kpi-value" id="est-shots"><span class="skeleton sk-num"></span></span></div>
-        <div class="kpi"><span class="kpi-label">{{ m.icon("wallet", "i-sm") }}等效用量</span><span class="kpi-value" id="est-cost"><span class="skeleton sk-num"></span></span><span class="kpi-sub">含重试预留</span></div>
-        <div class="kpi"><span class="kpi-label">{{ m.icon("clock", "i-sm") }}成片耗时</span><span class="kpi-value" id="est-time"><span class="skeleton sk-num"></span></span><span class="kpi-sub" id="est-time-sub">&nbsp;</span></div>
-        <div class="kpi"><span class="kpi-label">{{ m.icon("mic", "i-sm") }}其中旁白 TTS</span><span class="kpi-value" id="est-save"><span class="skeleton sk-num"></span></span><span class="kpi-sub" id="est-save-sub">&nbsp;</span></div>
-      </div>
-    </div>
+  <div class="studio-meta">
+    <ul class="start-hints">
+      <li><code>/topic</code><span class="subtle">抓实时热点,一起定车型、角度和钩子</span></li>
+      <li><code>/make-video 小米 YU7 竖屏 90 秒</code><span class="subtle">直接开一期;已有项目就 <code>/make-video p_xxx</code> 接着做</span></li>
+      <li><code>python -m app.cli list --pending</code><span class="subtle">哪些项目在等 Claude 回答 / 等你过门禁</span></li>
+    </ul>
     <ol class="flow-steps" aria-label="生产流程">
-      <li><span class="flow-dot">{{ m.icon("zap", "i-sm") }}</span><div><strong>自动</strong><span>事实 · 脚本 · 分镜</span></div></li>
+      <li><span class="flow-dot">{{ m.icon("zap", "i-sm") }}</span><div><strong>Claude</strong><span>事实 · 脚本 · 分镜</span></div></li>
       <li><span class="flow-dot is-gate">{{ m.icon("flag", "i-sm") }}</span><div><strong>确认 A</strong><span>审脚本与分镜</span></div></li>
       <li><span class="flow-dot">{{ m.icon("film", "i-sm") }}</span><div><strong>逐拍渲染</strong><span>旁白定时长 · 本地合成</span></div></li>
       <li><span class="flow-dot is-gate">{{ m.icon("flag", "i-sm") }}</span><div><strong>确认 B</strong><span>整片审片</span></div></li>
       <li><span class="flow-dot is-done">{{ m.icon("check", "i-sm") }}</span><div><strong>成片</strong><span>横版 1920×1080 / 竖版 1080×1920</span></div></li>
     </ol>
-  </div>
-</section>
-
-<section class="section" id="topics-card">
-  <span class="anchor" id="topics"></span>
-  <div class="section-head">
-    <div class="section-title-group">
-      <h2 class="section-h">{{ m.icon("flame") }}热点选题</h2>
-      <span class="subtle small" id="topics-meta">懂车帝榜单 · 汽车新闻 · 抖音热榜 · B站热门</span>
-    </div>
-    <div class="row">
-      <button class="btn btn-sm btn-ghost btn-icon hidden" type="button" id="topics-refresh" title="强制重新抓取">
-        {{ m.icon("refresh", "i-sm") }}
-      </button>
-      <button class="btn btn-sm" type="button" id="topics-btn">
-        {{ m.icon("sparkles", "i-sm") }}抓取今日热点
-      </button>
-    </div>
-  </div>
-  <div class="topics-intro">
-    <span class="topics-intro-icon">{{ m.icon("flame", "i-lg") }}</span>
-    <div><strong>不知道讲什么?</strong><span>抓取今日榜单与热搜,AI 拆成可以直接开拍的选题,点一下自动填进上面的创作区。</span></div>
-  </div>
-  <div class="hidden" id="topics-body">
-    <div class="topics-grid" id="topics-grid"></div>
-    <details class="disclosure topics-raw" id="topics-raw">
-      <summary>{{ m.icon("chevron-right", "i-sm") }}原始热点 <span class="subtle" id="topics-raw-count"></span></summary>
-      <div class="topics-raw-list" id="topics-raw-list"></div>
-    </details>
   </div>
 </section>
 
@@ -301,10 +165,6 @@
           <span class="subtle rel-time" data-ts="{{ p.updated_at }}"></span>
         </div>
       </div>
-      <button class="btn btn-icon btn-sm pcard-del js-delete" type="button"
-              data-id="{{ p.id }}" data-title="{{ p.title }}" aria-label="删除项目" data-tip="删除项目" data-tip-pos="left">
-        {{ m.icon("trash", "i-sm") }}
-      </button>
     </article>
     {% endfor %}
   </div>
@@ -312,12 +172,9 @@
   <div class="empty {% if projects | rejectattr('state', 'equalto', 'CANCELLED') | list %}hidden{% endif %}" id="proj-empty">
     <div class="empty-icon">{{ m.icon("inbox", "i-lg") }}</div>
     <div class="empty-title" id="proj-empty-title">还没有项目</div>
-    <div id="proj-empty-desc">在上面输入一个选题,几分钟后就能看到脚本和分镜。</div>
+    <div id="proj-empty-desc">在 Claude Code 里输入 /make-video 开一期,进度会出现在这里。</div>
   </div>
 </section>
 {% endblock %}
 
-{% block page_data %}
-<script type="application/json" id="page-data">{{ {"categories": categories, "durations": durations} | tojson }}</script>
-{% endblock %}
 {% block script %}index{% endblock %}

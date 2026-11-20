@@ -1,10 +1,10 @@
 /* 视觉包:面板、数据卡、章节条、字幕、封面、BGM 的整套包装。看示例图,点一下就选定。
  *
  * 示例图是仓库里的静态文件(scripts/look_samples.py 生成)。渲染开始前能换;
- * 之后只显示当前用的是哪套 —— 换了等于整片重画。
+ * 之后只显示当前用的是哪套 —— 换了等于整片重画。Web 只读:点一下复制一句话,在 Claude Code 里换。
  */
 import { $, h, icon } from '../ui/dom.js';
-import { toast } from '../ui/toast.js';
+import { askClaude } from '../ui/ask-claude.js';
 import { api } from '../api.js';
 
 /** @param {string} pid */
@@ -17,7 +17,6 @@ export function initLookPicker(pid) {
   let current = null;
   let editable = false;
   let portrait = false;
-  let busy = false;
 
   const labelOf = (id) => (looks.find((l) => l.id === id) || {}).label || id;
 
@@ -49,19 +48,9 @@ export function initLookPicker(pid) {
     );
   }
 
-  async function choose(id) {
-    if (busy || !editable || id === current) return;
-    busy = true;
-    try {
-      const res = await api.post(`/api/projects/${pid}/look`, { look: id });
-      current = res.look;
-      paint();
-      toast(`视觉包:${labelOf(id)}`, { type: 'success' });
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: '换视觉包失败' });
-    } finally {
-      busy = false;
-    }
+  function choose(id) {
+    if (!editable || id === current) return;
+    askClaude(`把项目 ${pid} 的视觉包换成「${labelOf(id)}」(${id})`, '换视觉包');
   }
 
   (async () => {
@@ -78,7 +67,7 @@ export function initLookPicker(pid) {
     card.classList.toggle('is-portrait', portrait);
     card.classList.toggle('is-locked', !editable);
     $('#look-hint', card).textContent = editable
-      ? '建项目时按最近几条自动挑的,开始渲染前都能换;没单独选过概念动画模版的话,模版跟着换'
+      ? '建项目时按最近几条自动挑的,开始渲染前都能换(点一下复制一句话,在 Claude Code 里换)'
       : '渲染已经开始,视觉包不能再换';
     card.classList.remove('hidden');
     paint();

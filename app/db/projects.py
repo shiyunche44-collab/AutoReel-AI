@@ -7,7 +7,7 @@ import sqlite3
 import time
 from typing import Any
 
-from .core import connect, transaction
+from .core import connect
 from .schema import init_db
 
 log = logging.getLogger(__name__)
@@ -171,11 +171,6 @@ def update_project(project_id: str, *, conn: sqlite3.Connection | None = None,
         own.execute(sql, args)
 
 
-#: 状态一变,调度器的失败计数就清零:计数只算"在同一个状态上连着失败"。不清的话,
-#: 人把 FAILED 项目点重试后,一次瞬时失败就会直接再判死(计数还停在上限)。
-_RESET_FAILURES = "advance_failures = 0, advance_retry_at = 0 "
-
-
 def cas_state(project_id: str, expected: str, new: str, *,
               conn: sqlite3.Connection | None = None,
               reason: str | None = None) -> bool:
@@ -185,18 +180,18 @@ def cas_state(project_id: str, expected: str, new: str, *,
     本轮并重读状态。
 
     为什么需要:原来的 `_set_state` 是"读出来 → 判断转移合法 → 无条件
-    UPDATE",中间有个 TOCTOU 窗口。两个执行流(后台调度器 + 用户手动
-    推进)都读到 DRAFT_RENDERING 时,会各自开渲同一批拍,写同一个文件。
+    UPDATE",中间有个 TOCTOU 窗口。两个执行流(Claude 会话的 step +
+    后台任务)都读到 DRAFT_RENDERING 时,会各自开渲同一批拍,写同一个文件。
     把"判断"和"写"合成一条 SQL 就没有这个窗口了。
     """
     init_db()
     now = time.time()
     if reason is None:
-        sql = ("UPDATE projects SET state = :new, updated_at = :now, " + _RESET_FAILURES +
+        sql = ("UPDATE projects SET state = :new, updated_at = :now "
                "WHERE id = :id AND state = :expected")
     else:
-        sql = ("UPDATE projects SET state = :new, state_reason = :reason, updated_at = :now, "
-               + _RESET_FAILURES + "WHERE id = :id AND state = :expected")
+        sql = ("UPDATE projects SET state = :new, state_reason = :reason, updated_at = :now "
+               "WHERE id = :id AND state = :expected")
     args = {"id": project_id, "expected": expected, "new": new,
             "reason": reason, "now": now}
     if conn is not None:
@@ -259,33 +254,6 @@ def release_spend(project_id: str, reserved: float) -> None:
 
 
 # --------------------------------------------------------------------------
-# 调度器的失败计数与退避(落库,重启不丢)
-# --------------------------------------------------------------------------
-def set_advance_failures(project_id: str, n: int, retry_at: float = 0.0) -> None:
-    """记连续失败次数和退避到期时刻(epoch 秒)。不动 updated_at:这不是项目内容的变化。"""
-    init_db()
-    with connect() as conn:
-        conn.execute("UPDATE projects SET advance_failures = ?, advance_retry_at = ? WHERE id = ?",
-                     (max(0, int(n)), float(retry_at), project_id))
-
-
-def clear_advance_failures(project_id: str) -> None:
-    init_db()
-    with connect() as conn:
-        conn.execute("UPDATE projects SET " + _RESET_FAILURES +
-                     "WHERE id = ? AND (advance_failures > 0 OR advance_retry_at > 0)",
-                     (project_id,))
-
-
-def advance_failures() -> dict[str, int]:
-    """有连续失败记录的项目 → 次数(健康检查用)。"""
-    init_db()
-    with connect() as conn:
-        cur = conn.execute("SELECT id, advance_failures FROM projects WHERE advance_failures > 0")
-        return {r["id"]: int(r["advance_failures"]) for r in cur.fetchall()}
-
-
-# --------------------------------------------------------------------------
 # 项目租约(跨进程的项目写锁,见 pipeline/locks.py)
 # --------------------------------------------------------------------------
 def try_acquire_lease(project_id: str, owner: str, ttl: float) -> bool:
@@ -334,24 +302,3 @@ def active_leases() -> list[dict[str, Any]]:
         cur = conn.execute("SELECT * FROM project_leases WHERE expires_at >= ? ORDER BY project_id",
                            (time.time(),))
         return [dict(r) for r in cur.fetchall()]
-
-
-# --------------------------------------------------------------------------
-# 跨进程催调度器(见 scheduler.Scheduler.kick)
-# --------------------------------------------------------------------------
-def request_kick(project_id: str) -> None:
-    init_db()
-    with connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO scheduler_kicks (project_id, at) VALUES (?, ?)",
-                     (project_id, time.time()))
-
-
-def pop_kicks() -> list[str]:
-    """取走全部待催的项目(取完即删)。"""
-    init_db()
-    with transaction() as conn:
-        rows = [r["project_id"] for r in
-                conn.execute("SELECT project_id FROM scheduler_kicks ORDER BY at")]
-        if rows:
-            conn.execute("DELETE FROM scheduler_kicks")
-        return rows

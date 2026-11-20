@@ -163,7 +163,7 @@ class Timeline:
         hit = [c for c in need if c.match]
         return {"need": len(need), "hit": len(hit),
                 "rate": round(len(hit) / len(need), 3) if need else None,
-                "llm": sum(1 for c in self.clips if c.via == "llm"),
+                "claude": sum(1 for c in self.clips if c.via == "claude"),
                 "fallback": sum(1 for c in self.clips if c.via == "fallback")}
 
     def cut_times(self) -> list[float]:

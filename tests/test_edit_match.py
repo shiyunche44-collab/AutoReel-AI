@@ -69,30 +69,6 @@ def test_fill_choose_picks_among_top_and_ignores_bad_index(pool):
     assert library.fill("测试车", 2.0, used={}, detail="随便一句话", choose=boom)[0].item_id == first
 
 
-class FakeLLM:
-    def __init__(self, pick):
-        self.pick, self.calls = pick, []
-
-    def structured(self, system, user, **kw):
-        self.calls.append(user)
-        if isinstance(self.pick, Exception):
-            raise self.pick
-        return {"pick": self.pick, "why": "x"}
-
-
-def test_llm_chooser_parses_caches_and_degrades():
-    items = [library.Item(id="a", kind="video", path="", view="rear", desc="车尾"),
-             library.Item(id="b", kind="video", path="", view="screen", desc="中控屏")]
-    llm = FakeLLM(2)
-    choose = match.llm_chooser(llm, "测试车")
-    assert choose("中控屏有多大", items) == 1
-    assert choose("中控屏有多大", items) == 1 and len(llm.calls) == 1
-    assert "[screen] 中控屏" in llm.calls[0]
-    assert choose("嗯", items) is None  # 太短不问
-    assert match.llm_chooser(FakeLLM(7), "x")("中控屏有多大", items) is None
-    assert match.llm_chooser(FakeLLM(RuntimeError()), "x")("中控屏有多大", items) is None
-
-
 def test_judge(vocab):
     rear = library.Item(id="r", kind="video", path="", view="rear", desc="")
     closeup = library.Item(id="d", kind="video", path="", view="detail", desc="碳陶刹车卡钳特写")
@@ -103,21 +79,21 @@ def test_judge(vocab):
 
 
 def test_picker_end_to_end_marks_need_match_via(pool, vocab):
-    pick = edit_project._picker("测试车", vocab, FakeLLM(1))
+    pick = edit_project._picker("测试车", vocab)
     spec = ShotSpec(idx=0, visual_zh="x", duration=2.0)
     got = pick(spec, 2.0, "尾灯是贯穿式的", "body")
     assert got[0]["item_id"] == "rear"
-    assert got[0]["need"] is True and got[0]["match"] == "view" and got[0]["via"] == "llm"
+    assert got[0]["need"] is True and got[0]["match"] == "view" and got[0]["via"] == "rank"
     got = pick(spec, 2.0, "这台车卖二十万", "body")
     assert got[0]["need"] is False
 
 
 def test_match_stats_and_props_roundtrip():
     tl = edl.Timeline(width=1080, height=1920, fps=30, duration=4.0)
-    tl.clips = [edl.Clip(0, 2, "video", "/a.mp4", need=True, match="view", via="llm"),
+    tl.clips = [edl.Clip(0, 2, "video", "/a.mp4", need=True, match="view", via="claude"),
                 edl.Clip(2, 2, "video", "/b.mp4", need=True, via="rank")]
     tl.overlays = [edl.Overlay(0, 1, "hook", {"lines": ["x"]})]
-    assert tl.match_stats() == {"need": 2, "hit": 1, "rate": 0.5, "llm": 1, "fallback": 0}
+    assert tl.match_stats() == {"need": 2, "hit": 1, "rate": 0.5, "claude": 1, "fallback": 0}
     back = edl.Timeline.from_props(tl.to_props() | {"match": {}, "notes": ["n"]})
     assert back.to_props() == tl.to_props() and back.notes == ["n"]
 
