@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python -m app.cli *)",
+      "Bash(cd /f/code/aimovice && python -m app.cli *)",
+      "PowerShell(python -m app.cli *)",
+      "Bash(python -m pytest *)",
+      "Bash(pytest *)",
+      "Bash(ruff check *)",
+      "Bash(python -m mypy*)",
+      "Bash(npm run check*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python scripts/session_brief.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}

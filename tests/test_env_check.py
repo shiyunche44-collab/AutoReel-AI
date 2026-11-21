@@ -11,7 +11,7 @@ def _check(tmp_path, text: str) -> list[str]:
 
 
 def test_clean_file_has_no_problems(tmp_path):
-    assert _check(tmp_path, "# 注释\nARK_API_KEY=abc\n\nexport TEXT_LLM=ark\nX=\n") == []
+    assert _check(tmp_path, "# 注释\nARK_API_KEY=abc\n\nexport TEAM_ENABLED=1\nX=\n") == []
 
 
 def test_missing_file_is_fine(tmp_path):
@@ -33,3 +33,8 @@ def test_malformed_lines(tmp_path):
     problems = _check(tmp_path, "JUST_A_WORD\nBAD KEY=1\n")
     assert any("第 1 行" in p and "KEY=VALUE" in p for p in problems)
     assert any("第 2 行" in p and "带空格" in p for p in problems)
+
+
+def test_retired_keys_are_flagged_without_values(tmp_path):
+    [p] = _check(tmp_path, "ARK_API_KEY=a\nDEEPSEEK_API_KEY=sk-secret\n")
+    assert "DEEPSEEK_API_KEY" in p and "可以删掉" in p and "sk-secret" not in p

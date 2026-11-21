@@ -18,7 +18,7 @@ description: AutoReel 分镜。负责逐拍定版式（broll/panel/highlight/hoo
 - `view` 决定从素材池取外观、内饰还是行驶画面：讲座舱给 interior，讲尺寸和驾驶给 exterior 或 driving。
 - 交之前在脑子里过一遍：从头到尾看下来，版式有没有穿插开？数字有没有都上屏？
 
-## 关键词拍（`pipeline.explainer.planning_b`）
+## 关键词拍（`pipeline.explainer.planning_b.add_keyword_beats`）
 请求要的是 `items`：给指定的几拍挑最该上屏的词。规则同上，词必须在旁白或事实里出现过。
 
 ## 门禁 A 改分镜

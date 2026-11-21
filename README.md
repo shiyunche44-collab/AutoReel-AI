@@ -1,24 +1,25 @@
 # AutoReel-AI
 
-**一个人加一支 AI 团队的产品解说视频工厂**，本地运行。主做汽车，母婴已接入，其它品类加一份 YAML 即可。
+**一个人加 Claude Code 的产品解说视频工厂**，本地运行。主做汽车，母婴已接入，其它品类加一份 YAML 即可。
 
 输入一个车型（或者交给团队自己找热点），产出带出处的信息型解说视频：横屏 2–8 分钟，或竖屏 60–180 秒。
 做法对标「三驱兄弟」：官方宣传片和实拍只当背景，信息靠叠加层传达，包括参数面板、大字关键词、数据卡、大数字、概念动画和章节条。
-成片之后，团队负责发布、抓数据、回评论、做复盘，复盘结论再回灌下一轮选题。
+Claude Code 是唯一的文字大脑：选题、写稿、分镜、审片、回评论、复盘都在对话里（或桌面端定时任务里）做；Python 只做确定性的工具层，包括抓取、TTS、看图、生图、渲染、合成、校验和发布。复盘结论写进打法手册，再回灌下一轮选题和写稿。
 
 ```
-        ┌──────────────── 打法手册回灌(选题加权 / 开场结尾 / 标题写法) ────────────────┐
-        ▼                                                                              │
- 情报员 / 行业日历 / 对标 / 快反 → 主编排选题 → [你:选题闸] → 素材官建池 → 制片出片(机器过门禁 A/B)
-                                                                                       │
- 复盘官 ← 分析师(1h/24h/72h/7d) ← 运营官(评论) ← 发布员定时发 ← [你:成片闸] ← 合规审核单 + 分发官(小红书图文/切片)
+        ┌──────────── 打法手册回灌(选题加权 / 开场结尾 / 标题写法) ────────────┐
+        ▼                                                                      │
+ team-brief(情报 / 日历 / 对标 / 快反)→ team-slate 排选题 → [你:批选题]          │
+   → make-video(Claude 写稿、分镜、自审门禁 A/B → [你:同意])                   │
+   → [你:成片闸] → worker 发布员定时发 → 分析师抓数据 → team-review 复盘 ──────┘
+                                  team-engage:评论草稿 → [你:批] → 发
 ```
 
 ### 几条设计原则
 
-- **LLM 负责写，代码负责查。** 脚本里每个数字都必须引用一条事实，并能溯源到原文。十几种 lint 拦截 LLM 的常见毛病：编数字、套话开场、空洞评价、口径冲突、术语写错。统计用确定性代码算，LLM 只写结论文字。
-- **不调用视频生成模型。** 花钱的只有 TTS、几次 LLM 调用和每台车一次性的素材打标签，单条成本在几分钱量级。
-- **人只把两道闸。** 一道是选题闸，一道是成片发布前的成片闸。中间的门禁 A/B 由机器检查，零 blocker 时自动放行，有问题就停下转人工。
+- **Claude 负责写，代码负责查。** 脚本里每个数字都必须引用一条事实，并能溯源到原文。十几种 lint 拦截模型的常见毛病：编数字、套话开场、空洞评价、口径冲突、术语写错。统计用确定性代码算，Claude 只写结论文字。
+- **不调用视频生成模型。** 花钱的只有 TTS、看图、生图和每台车一次性的素材打标签，单条成本在几分钱量级。
+- **人在对话里拍板。** 选题闸、门禁 A（稿子和分镜）、门禁 B（剪辑）、成片闸都是 Claude 先自审、再交你看，你同意了才放行或发布。Web 只是只读看板。
 - **失败就降级，不卡住流程。** 概念动画渲不出就退回数据卡，生成的封面质检不过就用老封面，某个事实源挂了就跳过这一源。
 
 ---
@@ -31,7 +32,7 @@
 |---|---|---|
 | Python 3.12 | 是 | `pip install -r requirements.txt`；连测试工具一起装用 `pip install -e ".[dev]"`（清单的单一来源是 `pyproject.toml`） |
 | ffmpeg | 是 | 本机装在 `C:\ffmpeg\bin`，不在系统 PATH，在 `.env` 的 `FFMPEG_BIN` 里指定 |
-| DeepSeek API Key | 否 | 只有 `TEXT_LLM=deepseek`(退回官方接口)时才要。Claude 驱动的项目文字由 Claude 写,不调它 |
+| Claude Code | 是 | 唯一的文字大脑：在仓库里开会话推进项目。团队的定时任务用桌面端的 scheduled tasks，要桌面端开着 |
 | 火山方舟 Agent Plan 专属 Key | 是 | 语音、生图、图片理解、搜索、专业数据集的通道。见下文「接口后端」 |
 | yt-dlp | 是 | 素材池从 B站 / YouTube / TikTok 拉片。YouTube 还需要 PATH 上有 node 或 deno |
 | node 22+ 和 HyperFrames | 可选 | 概念动画用。在 `motion/` 下运行 `npm install`。没装时这类拍退回数据卡 |
@@ -44,22 +45,18 @@
 copy .env.example .env
 ```
 
-至少填 `ARK_API_KEY`，其余都有默认值。文字工作默认也走方舟（`TEXT_LLM=ark`，模型 `deepseek-v4.1-flash`）；想用 DeepSeek 官方接口就设 `TEXT_LLM=deepseek` 并填 `DEEPSEEK_API_KEY`。常改的几项：
+至少填 `ARK_API_KEY`，其余都有默认值。文字工作不配 Key（由 Claude Code 会话回答）；`.env` 里还留着 `TEXT_LLM`、`DEEPSEEK_*` 这类旧键时，启动自检会提示可以删。常改的几项：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `TEXT_LLM` / `ARK_TEXT_MODEL` | `ark` / `deepseek-v4.1-flash` | 文字通道与方舟上的文字模型 |
 | `DEFAULT_CATEGORY` | `auto_long` | 默认品类 |
-| `TEAM_ENABLED` | `0` | AI 团队总开关,默认关(制作改由 Claude Code 驱动)。设成 `1` 后服务一启动就会按节奏真实调用 LLM、抓数据 |
-| `TEAM_AUTO_GATES` | `1` | 团队出的片零 blocker 时自动过门禁 A/B |
+| `TEAM_ENABLED` | `1` | worker 按节奏跑团队的机械角色（素材官、发布员、分析师、合规）。要写字的角色只在 Claude 跑 `team run` 时动 |
 | `TEAM_DAILY_SLOTS` / `TEAM_SLOT_TIMES` | `1` / `18:30` | 每天出几条、几点发 |
 | `TEAM_ASPECT` / `TEAM_DURATION` | `16:9` / `240` | 团队选题默认的画幅和时长 |
 | `COVER_BRAND` | 空 | 封面右下角的账号署名 |
 | `BGM_ENABLED` | `1` | 成片是否配 BGM（混音时对旁白做侧链闪避；开头淡入 1.5 秒、结尾淡出 2.5 秒） |
-| `OPENFILM_ENABLED` | `0` | 成片闸上的「精修」按钮（见下文「成片精修」）。首次要下载约 100 MB 无头浏览器 |
+| `OPENFILM_ENABLED` | `0` | 成片精修（`team plan refine`，见下文「成片精修」）。首次要下载约 100 MB 无头浏览器 |
 | `CACHE_TTS_MAX_MB` / `CACHE_MOTION_MAX_MB` | `100` / `500` | TTS 与概念动画缓存的体积上限（超出按最久未用淘汰） |
-| `PIPELINE_CONCURRENCY` | `1` | 同时渲染 / 合成几个项目。内存吃紧就保持 1 |
-| `PREP_CONCURRENCY` | `2` | 同时有几个项目在采事实 / 写稿 / 做分镜(门禁 A 之前)。等 LLM 和网络为主,不占渲染名额 |
 | `YTDLP_PROXY` / `YTDLP_COOKIES` | 空 | 国内访问 YouTube / TikTok 要配代理；B站高清和抖音下载要配 cookies |
 | `HYPERFRAMES_BROWSER_PATH` / `MOTION_NODE` | 自动找 | 概念动画用的 Chrome 和 node 22+（nvm 全局是旧版本时手动指定） |
 | `PLAN_EXPIRES_ON` | 空 | 方舟套餐到期日（如 `2026-12-31`），填了界面上会显示提醒 |
@@ -72,15 +69,15 @@ copy .env.example .env
 powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
 ```
 
-打开 http://127.0.0.1:8848 。首页的环境自检要三项全绿（ffmpeg、接口通道、LLM）才能完整跑通。
+打开 http://127.0.0.1:8848 。首页的环境自检要全绿（ffmpeg、接口通道）才能完整跑通。
 
 - 要长期运行就用 `serve.ps1`：它会起一个独立进程，日志写到 `data/logs/server-*.log`。直接运行 `python run.py` 的话，进程会被托管任务的 1 小时上限一起收走。
 - `serve.ps1` 会先**杀掉已经占用该端口的进程**，启动前先确认端口上没有正在渲染的服务。
 - **日常的 8848 交给看门狗,默认拆成两个进程。** `scripts\install_autostart.ps1` 注册计划任务 `AutoReel-AI-Server`,登录时和之后每 5 分钟跑一次 `ensure_server.ps1`。它管两个进程:
-  - **Web**(`run.py --port 8848 --role web`):只开网页。随便重启,不会打断渲染、上传、团队角色。没有就拉起,连续约 90 秒不应答就杀掉重启。
-  - **后台进程 worker**(`run.py --role worker`):调度器、后台任务、发布、指标、AI 团队都在这里,没有网页。没有就拉起;它每 10 秒写一次心跳文件 `data\AutoReel-AI.db.worker.heartbeat`,超过 3 分钟没更新判卡死,杀掉重启。
+  - **Web**(`run.py --port 8848 --role web`):只读看板。随便重启,不会打断渲染、上传、团队角色。没有就拉起,连续约 90 秒不应答就杀掉重启。
+  - **后台进程 worker**(`run.py --role worker`):后台任务(素材池构建、精修)、发布、指标、团队的机械角色都在这里,没有网页。项目推进不在这里:项目只靠 Claude 会话里的 `step` 往前走。没有就拉起;它每 10 秒写一次心跳文件 `data\AutoReel-AI.db.worker.heartbeat`,超过 3 分钟没更新判卡死,杀掉重启。
 
-  两个进程只通过数据库交流。worker 不在时首页会显示「后台进程没在跑」,在网页上建的项目、点的门禁不会丢,worker 起来后接着推。日志:`data/logs/server-*.log`(Web)、`data/logs/worker-*.log`、`data/logs/watchdog.log`。想要原来的单进程就给两个脚本都加 `-Mode single`;已经在跑的老式单进程服务看门狗不动它,用 `restart_server.ps1` 重启一次就换成两个进程。
+  两个进程只通过数据库交流。worker 不在时首页会显示「后台进程没在跑」,排队的后台任务和发布不会丢,worker 起来后接着跑。日志:`data/logs/server-*.log`(Web)、`data/logs/worker-*.log`、`data/logs/watchdog.log`。想要原来的单进程就给两个脚本都加 `-Mode single`;已经在跑的老式单进程服务看门狗不动它,用 `restart_server.ps1` 重启一次就换成两个进程。
 - **要重启(比如让新代码生效)用 `restart_server.ps1`:**
 
   ```bash
@@ -89,35 +86,31 @@ powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
   powershell -ExecutionPolicy Bypass -File scripts\restart_server.ps1 -Reason "改了流水线" -Target worker
   ```
 
-  只有重启 worker 时才看忙不忙:有项目在渲染 / 合成 / 备料(库里有没过期的项目租约)、有发布正在上传、有团队角色在跑,就不重启,退出码 1。后台任务(素材池构建、精修)不算忙,重启后会接着跑。加 `-WaitMinutes 30` 会等它空下来,`-Force` 跳过检查,`-DryRun` 只说要做什么。worker 是**优雅停机**的:脚本写停机文件 `data\AutoReel-AI.db.worker.stop`,worker 在拍与拍之间收手、放掉租约后退出,`-StopTimeoutSec`(默认 120)内没退才硬杀。每次重启和拒绝都会带上 `-Reason` 写进 `watchdog.log`。单独看忙不忙:`python -I scripts\server_busy.py --worker`(老式单进程用 `--port 8848`)。
-- **一个库只能有一个后台循环。** 两个调度器推进同一个项目会重复渲染、写坏成片;实例锁兜底,抢不到锁的 worker 直接退出(退出码 3),抢不到锁的单进程服务只开 Web。`serve.ps1` 仍是老式单进程,只适合临时调试。开发调试用 `.claude/launch.json` 里的 `AutoReel-AI-dev`（端口 8849），并且要另配 `DATA_DIR`。
-- 给 AI 助手和协作者的避坑规则（服务器与调度器、测试隔离、Git 习惯、平台抓取限制）集中在 [CLAUDE.md](CLAUDE.md)。
+  只有重启 worker 时才看忙不忙:有项目在写(库里有没过期的项目租约)、有发布正在上传、有团队角色在跑,就不重启,退出码 1。后台任务(素材池构建、精修)不算忙,重启后会接着跑。加 `-WaitMinutes 30` 会等它空下来,`-Force` 跳过检查,`-DryRun` 只说要做什么。worker 是**优雅停机**的:脚本写停机文件 `data\AutoReel-AI.db.worker.stop`,worker 在拍与拍之间收手、放掉租约后退出,`-StopTimeoutSec`(默认 120)内没退才硬杀。每次重启和拒绝都会带上 `-Reason` 写进 `watchdog.log`。单独看忙不忙:`python -I scripts\server_busy.py --worker`(老式单进程用 `--port 8848`)。
+- **一个库只能有一个后台循环。** 两个 worker 会重复发布、重复抓数据;实例锁兜底,抢不到锁的 worker 直接退出(退出码 3),抢不到锁的单进程服务只开 Web。`serve.ps1` 仍是老式单进程,只适合临时调试。开发调试用 `.claude/launch.json` 里的 `AutoReel-AI-dev`（端口 8849），并且要另配 `DATA_DIR`。
+- 给 AI 助手和协作者的避坑规则（服务器与 worker、测试隔离、Git 习惯、平台抓取限制）集中在 [CLAUDE.md](CLAUDE.md)。
 
 ### 4. 出第一条片
 
-**Claude Code 驱动(推荐)**:在这个仓库里打开 Claude Code,说「做一期 xx 车型」或输入 `/make-video`。
+在这个仓库里打开 Claude Code,说「做一期 xx 车型」或输入 `/make-video`。开会话时 SessionStart hook(`scripts/session_brief.py`)会列出停在门禁或有请求待答的项目。
 
 - Claude 是编排者:选题、事实抽取、写稿、分镜、配音导演、生图、**现写概念动画**、剪辑钉选画面、封面、包装、审片都在对话里做。
 - 工具层是 `python -m app.cli <命令>`(输出 JSON,`--help` 看全部命令),硬校验照旧由代码拦:无来源数字、节奏、音频数包、解码完整性、竖屏安全区。外部能力全走火山方舟(TTS、Seedream、豆包搜索、专业数据集、看图)。
-- 各环节的写法在 `.claude/skills/`:make-video(总流程)、topic、facts、script、storyboard、voice、visuals、motion、edit、cover、package。
-- 这类项目在库里 `projects.driver = 'claude'`:调度器不推进、AI 团队不替人过门禁,Web 上的推进 / 门禁 / 重渲 / 换刀按钮会改成「在 Claude Code 里继续」(接口返回 409),Web 只用来看。门禁 A / B 都是 Claude 自审后在对话里交你确认,你同意了才执行 `step <pid> --confirm`。
-- 老项目改归 Claude:`python -m app.cli adopt <pid>`(`--release` 还给调度器)。
-- 渲染、素材池构建、整片预览这些重活仍在 worker 进程里跑,所以 8848 照旧用 `ensure_server.ps1` 起两个进程;只是团队默认关了。
-
-**团队模式**(需要 `TEAM_ENABLED=1`):打开 `/team`。
-
-1. 情报员和主编按节奏跑，也可以在页面上手动触发。跑完后选题单出现在「待我处理」里，批准、驳回或修改都行。
-2. 批准后由素材官建素材池，制片到点建项目、出片。机器检查不过的项目会停在「等你处理」。
-3. 成片进入成片闸：预览、标题、封面、合规审核单，以及小红书图文和切片都在这张卡上。点通过后按排期定时发布。
-4. 之后数据、评论、周报、打法手册都显示在 `/team` 页上。
-
-**手动模式（单条打磨）**：在首页填车型，选主题、画幅和时长，然后创建。项目会自动跑到门禁 A 停下，你改稿、确认后继续渲染，到门禁 B 审片，确认后合成。流程细节见下文「单条视频流水线」。
+- 流水线里要写字的地方会把请求落盘(`<项目>/_claude/*.request.json`),`step` 停下并以退出码 3 返回;Claude `ask show` 读提示词、`ask answer` 回填,再 `step` 接着走。
+- 各环节的写法在 `.claude/skills/`:make-video(总路由)、topic、facts、script、storyboard、voice、visuals、motion、edit、cover、package;团队用 team-brief、team-slate、team-review、team-engage。
+- 门禁 A / B 都是 Claude 自审后在对话里交你确认,你同意了才执行 `step <pid> --confirm`。
+- 原来在网页上点的运维操作(删项目、提额、选标题封面、发布、重试、扫码登录、过验证码、清冷却)在 `python -m app.cli ops --help`。
 
 ---
 
 ## AI 团队（`app/team/`）
 
-13 个角色共用一个 SQLite 库，由后台调度器按节奏运行（`app/team/scheduler.py`）。每次运行都记一条 `team_runs`，`/team` 页能看到每个角色上次和下次运行的时间，也可以一键暂停。
+角色共用一个 SQLite 库，分两类：
+
+- **机械角色**（素材官、发布员、分析师、合规，`Role.auto`）：worker 按下表节奏自动跑（`app/team/scheduler.py`），不写字。
+- **要写字的角色**（其余）：只在 Claude 跑 `python -m app.cli team run <角色>` 时动。要写字时请求落在 `data/_claude/team/`，退出码 3；Claude `ask show team <id>` / `ask answer team <id> <文件>` 后重跑这个角色。平时由桌面端定时任务调 team-brief / team-slate / team-review / team-engage 这几个 skill 来跑。
+
+每次运行都记一条 `team_runs`，`team status` 和 `/team` 页能看到每个角色上次运行的时间。团队的写操作（批选题、审成片、批回复、改偏好……）都在 `python -m app.cli team --help`，`/team` 页的按钮只负责复制对应的命令。下表的节奏是机械角色的自动节奏，和要写字角色的定时任务建议节奏。
 
 | 角色 | 节奏 | 做什么 |
 |---|---|---|
@@ -127,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
 | 快反 `rapid` | 每小时 | 车型榜单急升进前 5，或遇到事件当天，就单独出一条竖版 60–90 秒的选题。素材不够时会写明 |
 | 主编 `editor` | 每天 09:00 | 给未来几天的空档排选题：去重、冷却、按热度排，并乘上打法手册的权重。结果进**选题闸** |
 | 素材官 `asset` | 每 30 分钟 | 选题批准后，提前给这台车建或补素材池 |
-| 制片 `producer` | 每 5 分钟 | 选题到开工时间就建项目。门禁 A/B 零 blocker 就替你确认，被拦下就停下等你 |
+| 制片 `producer` | 跟着选题单 | 选题到开工时间就建项目，之后由 Claude 用 make-video 推进。**不替你过门禁** |
 | 分发官 `repurpose` | 每 10 分钟 | 顺带产出小红书图文笔记（3:4 封面加数据卡加正文）和 1–2 条 30–45 秒竖版切片，跟主片一起审 |
 | 发布员 `publisher` | 每 5 分钟 | 成片闸通过后按排期定时发布：图文在主片后 3 小时发，切片在主片后第 k 天发 |
 | 分析师 `analyst` | 每 30 分钟 | 从抖音创作者中心把发出去的作品对上号，在发布后 1h、24h、72h、7d 各抓一次播放、完播率、平均观看时长、2 秒跳出率和涨粉 |
@@ -136,9 +129,9 @@ powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
 | 活跃官 `activator` | 每 10 分钟看一眼 | 按当天的计划，**低频**去别人作品下评论 / 点赞 / 分享 / 关注（每天 ≤10 评论、≤30 赞，时间点随机分散在 09:00–22:30）。评论文案过硬规则校验（禁数字、禁引流、必须说到对方作品里的词），不合格就不发。任一动作失败 → 当天停手 |
 | 复盘官 `coach` | 每周日 20:00 | 按开场、结尾、标题写法、车型、主题等维度统计效果，更新打法手册，出周报和下周的实验建议 |
 
-**闭环是怎么接上的**：复盘官写出 `learnings` 后，`playbook.install()` 把权重挂到三个地方：主编选题、`variety` 选开场和结尾、`packaging` 排标题写法。三处都保留 30% 探索。效果统计对小样本做收缩，同一取值不到 3 条样本时不下结论，效果差异在 15% 以内的也不算数。
+**闭环是怎么接上的**：复盘官写出 `learnings` 后，`playbook.install()`（在命令行入口 `app/cli/__main__.py` 里调用）把权重挂到三个地方：主编选题、`variety` 选开场和结尾、`packaging` 排标题写法。三处都保留 30% 探索。效果统计对小样本做收缩，同一取值不到 3 条样本时不下结论，效果差异在 15% 以内的也不算数。
 
-**没有打法手册时，行为和不开团队完全一样**：hook 只在 `team.scheduler.start()` 里安装，所以测试和 golden 快照不受影响。
+写稿和包装前，script / package skill 还会先读一遍 `team playbook`。**没有打法手册时，行为和不开团队完全一样**；测试直接调 `main()`，不经命令行入口，所以测试和 golden 快照不受影响。
 
 ---
 
@@ -150,27 +143,27 @@ powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
 ```
 
 - **画幅在建项目时就定死**（`projects.aspect`，由 `pipeline/aspect.py` 统一管理）。横屏时长可选 120/240/360/480 秒，竖屏可选 60/90/120/180 秒。竖屏是三段式布局：顶部标题带，中间是 16:9 的素材带，底部放数据和字幕，并避开平台安全区。概念动画有真正的竖版模版。
-- **成片长度跟着旁白走**：横屏按实测语速 5.5 字/秒估算，竖屏按 4.7 字/秒；稿子超长时，竖屏会再让 LLM 缩一轮。
-- **后台调度器每 20 秒推进一次**处于自动态的项目（渲染、合成、QA 通过后）。自动态下调 `/advance` 只会催调度器马上排它（返回 `queued: true`），不会同步推进，避免两路抢写同一批文件把成片写坏。人工只在 GATE_A 和 GATE_B 调 `/gate`，然后轮询 `/status`。
-- 同一个项目同一时刻只有一个写入者。人工操作和后台推进撞上时，人工操作会收到 409。不同项目之间可以并行。
-- 服务被收走时，渲染在拍与拍之间收手，重启后从断点接着跑。
+- **成片长度跟着旁白走**：横屏按实测语速 6.0 字/秒估算，竖屏按 4.7 字/秒；稿子超长时会再出一个压字数请求（`script_gen.fit`）。
+- **项目只靠 `python -m app.cli step <pid>` 往前走**，没有后台调度器。自动态一路推进，停在要 Claude 回答的请求、门禁 A / B 或终态；门禁只在你同意后 `step <pid> --confirm`。
+- 同一个项目同一时刻只有一个写入者（项目写锁 + 库里的租约），撞上的一方收到"项目被占"（退出码 2）。不同项目之间可以并行。
+- `step` 被打断时，渲染在拍与拍之间收手，再 `step` 从断点接着跑。
 
 ### 门禁 A：机器先查，人只看判断题
 
-保存脚本时会立刻跑一遍预审，结果直接显示在脚本页上：
+`script-put` 写回稿子时会立刻跑一遍预审（`lint <pid>` 也能单独看）：
 
-- **error（必须改）**：点「确认 A」会被拦下。确实要带着问题继续，就在弹窗里选「仍然继续」。
+- **error（必须改）**：`step --confirm` 会被拦下。确实要带着问题继续，要你明确说"就这样放行"，Claude 才加 `--force`。
 - **warning（提醒）**：不拦，但值得扫一眼。
 
 脚本保存后会同步写进分镜（`explainer.sync_narration`），因为旁白是按分镜合成的。照抄旁白的大字、引用了已删数字的大字会被丢掉，两行都丢光的拍退回 `broll`。
 
 ### 剪辑 v2(试点,默认关)
 
-`EDIT_V2=1` 后竖屏成片改由 Remotion 按统一时间线合成:实拍在分句处切成 1–3 秒的子镜头、每刀按它那半句取材(按半句推视角,再让文字模型从候选素材描述里挑最贴的,`EDIT_V2_RERANK=0` 关掉),开头 3 秒快切钩子,换章 whip 转场,叠加层和花字字幕都是 Remotion 动效。失败自动退回旧合成。需要先在 `remotion/` 下 `npm ci`。建议在 `.env` 配 `EDIT_V2_FONT_FILE` 指向一个粗黑体文件(如思源黑体 Heavy),否则字体随机器变化。设计和后续阶段见 [docs/edit-v2.md](docs/edit-v2.md)。
+`EDIT_V2=1` 后竖屏成片改由 Remotion 按统一时间线合成:实拍在分句处切成 1–3 秒的子镜头、每刀按它那半句取材(按半句推视角,画面由 Claude 看刀表拼图钉选),开头 3 秒快切钩子,换章 whip 转场,叠加层和花字字幕都是 Remotion 动效。失败自动退回旧合成。需要先在 `remotion/` 下 `npm ci`。建议在 `.env` 配 `EDIT_V2_FONT_FILE` 指向一个粗黑体文件(如思源黑体 Heavy),否则字体随机器变化。设计和后续阶段见 [docs/edit-v2.md](docs/edit-v2.md)。
 
 ### 门禁 B 和收尾
 
-- 门禁 B 审已经渲好的各拍，不满意的可以点「换背景重拍」。
+- 门禁 B 由 Claude 看刀表拼图、钉选画面、出整片预览做 QA（见 edit skill），整拍坏了 `rerender <pid> <拍号>`，然后交你看。
 - 合成时先单独混出音频 `_render/mix.wav`，再交给主命令。原因是 loudnorm 和视频编码放在同一条命令里时，ffmpeg 会掉 3 秒左右的音频块。出片前会数音频包，发现空洞就不放行。
 - **成片级 QA**（`final_qa.py`）：出片后用一遍 ffmpeg 测综合响度（偏离目标超过 1.5 LU）、真峰值（高于 -1 dBTP）、黑场（≥0.5 秒）和画面静止（≥4 秒）。结果只写进 `RenderResult.warnings`，**不拦成片**：转场和静态数据卡上的黑场、静止可能是有意的，由人看警告决定。
 - 语音质检（`voice_qa.py`）：所有句子做信号检查（哑音、过轻、语速离群），可疑的句子再用 whisper 转写，核对它念的是不是本句。不合格的句子自动重新合成，最多 `VOICE_QA_RETRY_ROUNDS` 轮。
@@ -226,7 +219,7 @@ python tests/test_profile_vocab.py --regen
 - **开头三段式**（默认开场）：0–3 秒抛冲突（第一句不超过 18 字，不许用套话），3–10 秒兑现那个数字，10–15 秒亮出处（全片只说一次）。
 - **每个数字后面要跟一句「所以呢」**，并给出立场；结尾必须有提问或预告。
 - **一段 = 一拍 = 一个版式**，每拍不超过 28 字，太长就按标点拆开。
-- **主论点**（`thesis`）：一句不超过 30 字的判断，和脚本在同一次 LLM 调用里产出。结论段必须原样包含它，它同时也是封面副标题。
+- **主论点**（`thesis`）：一句不超过 30 字的判断，和脚本在同一个写稿请求里产出。结论段必须原样包含它，它同时也是封面副标题。
 
 ---
 
@@ -282,7 +275,7 @@ python -m app.pipeline.library license 小米YU7 --source <id|地址> --status a
 
 **画面质量的上限是素材池。** 项目页会显示「确认本车」视频的秒数；少于 180 秒时会提示，并提前重新找源。
 
-懂车帝图库从 2026-10 起需要登录：在素材库页点「登录懂车帝」，登录态存在 `data/_browser/dongchedi.json`。
+懂车帝图库从 2026-10 起需要登录：跑 `python -m app.cli ops login dongchedi` 扫码，登录态存在 `data/_browser/dongchedi.json`。
 
 ### 封面（`pipeline/cover_art/`）
 
@@ -333,7 +326,7 @@ python -m app.maintenance prune --dry-run # 只报告不删
 
 ### 成片精修（`pipeline/refine.py`，默认关）
 
-`OPENFILM_ENABLED=1` 后，成片闸上可以把成片导出成 OpenFilm 项目，在 Studio 里改字幕，再读回改动：应用时改 `narration.json` 和 ASS 里的字，用我们自己的合成重出成片，OpenFilm 不参与渲染。
+`OPENFILM_ENABLED=1` 后，可以用 `team plan refine` 把成片导出成 OpenFilm 项目，在 Studio 里改字幕，再读回改动：应用时改 `narration.json` 和 ASS 里的字，用我们自己的合成重出成片，OpenFilm 不参与渲染。
 
 ---
 
@@ -361,7 +354,7 @@ python -m app.maintenance prune --dry-run # 只报告不删
 | 数字后面没跟「所以呢」、没有立场、没讲原理、缺少口径 | warning |
 | 同一事实或数字反复出现、结论段没回扣主论点、结尾没有行动 | warning |
 
-LLM 偶尔整篇用中文数字写稿来绕过数字 lint，所以 lint 前会先统一转成阿拉伯数字（`grounding.arabicize`）。**仍然拦不住的是 LLM 编出来的定性缺点**（如「天际屏反光」），这类问题要靠成片闸上的人工把关。
+模型偶尔整篇用中文数字写稿来绕过数字 lint，所以 lint 前会先统一转成阿拉伯数字（`grounding.arabicize`）。**仍然拦不住的是编出来的定性缺点**（如「天际屏反光」），这类问题要靠成片闸上的人工把关。
 
 ---
 
@@ -381,7 +374,7 @@ LLM 偶尔整篇用中文数字写稿来绕过数字 lint，所以 lint 前会�
 - 有 `scheduled_at` 的任务到点才会被领取。账号被合规审核官暂停时，它的任务都不领。
 - 文案由 `publish/metadata.py` 生成：按平台字数上限裁标题，不切在词中间；简介带上免责声明和素材来源；发布前会再跑一遍禁用词检查。
 - **标题必须带车型名**（全名、型号或车系都算，只带品牌不算），这样才能吃到抖音的搜索流量。标题最多 20 字。标签按「车型 → 栏目 → 车型+怎么选 → 事实主题 → 品类通用词」的顺序排，抖音只取前 5 个。
-- 浏览器登录态存在 `data/_browser/<平台>.json`，在分发台点「登录」扫码一次即可。登录过期时，相关角色会停下并提示你重新登录，不会反复重试。
+- 浏览器登录态存在 `data/_browser/<平台>.json`，跑 `python -m app.cli ops login <平台>` 扫码一次即可。登录过期时，相关角色会停下并提示你重新登录，不会反复重试。
 - 凭据存在 `data/accounts.json`，对外接口只返回 `has_credential` 和末 4 位。应用级密钥放 `.env`。
 - **缺失的数据就是 None，不用 0 顶替。** 0 和「没权限」在看板上是两回事。
 
@@ -393,12 +386,12 @@ LLM 偶尔整篇用中文数字写稿来绕过数字 lint，所以 lint 前会�
 
 - **配音**：豆包 seed-tts-2.0（`ark_tts.py`）。**生图**：Seedream（`ark_image.py`，模型 `IMAGE_MODEL`，默认 `doubao-seedream-5-0-flash`，封面影棚底、AI 车、图生图参考图都走它）。**图片理解**：`ARK_VLM_MODEL`。**搜索**：豆包搜索（`ark_search.py`），**专业数据集**：`ark_datapro.py`。
 - 图片检索走 Bing。同花顺、企查查、音乐、语音识别套餐里没有，这几个来源会记为失败，其余照常。BGM 见上文。
-- 文字:Claude 驱动的项目由 Claude Code 会话自己写,不走接口。调度器项目和团队角色默认经方舟调 `deepseek-v4.1-flash`(`TEXT_LLM=ark`),`TEXT_LLM=deepseek` 退回 DeepSeek 官方接口。
+- 文字:全部由 Claude Code 会话写,不走接口,也不进 `llm_calls` 账本。
 - 自检命令：`python -m tests.verify_direct`（方舟各能力各发一次）。
 
 ⚠️ 套餐接口的路径里带 `/plan`，不要和按量接口混用，否则会产生额外费用。
 
-**成本**：界面上的金额是按标价折算的**等效用量**（`costs.py`），不是账单。每个项目有额度上限（`quota_budget`），花钱的步骤在调用前先预留额度，超限时项目转入 `PAUSED_BUDGET`，不算失败。在项目页提高上限后，项目会接着跑。
+**成本**：界面上的金额是按标价折算的**等效用量**（`costs.py`），不是账单。每个项目有额度上限（`quota_budget`），花钱的步骤在调用前先预留额度，超限时项目转入 `PAUSED_BUDGET`，不算失败。`python -m app.cli ops budget <pid> <上限>` 提高上限后，再 `step` 接着跑。
 
 ---
 
@@ -406,14 +399,15 @@ LLM 偶尔整篇用中文数字写稿来绕过数字 lint，所以 lint 前会�
 
 ```
 app/
-  main.py            FastAPI 应用装配与页面路由
-  routes/            按领域拆出的路由：projects / library / publish / team
-  scheduler.py       项目调度器 Scheduler 与 AUTO_ADVANCE_STATES
+  cli/               Claude 用的工具层 python -m app.cli（main / ops / team），JSON 输出
+  main.py            FastAPI 应用装配与页面路由（只读看板）
+  routes/            按领域拆出的只读路由：projects / library / publish / team
+  background.py / worker.py   worker 的后台循环：jobs、发布、指标、团队机械角色
   maintenance.py     磁盘与缓存清理
   config.py          配置（.env）
   models.py / state.py / db.py   领域模型、状态机、SQLite（运行态）+ JSON（可编辑内容）
   costs.py           等效用量估算与额度
-  llm/               LLM 抽象（DeepSeek）
+  llm/               交接 handoff（NeedsClaude / ClaudeHandoff）、看图通道、调用账本 ledger
   providers/         外部通道：cli / direct / 素材源 / 热点 trends / 车型表 car_lineup / BGM / 浏览器抓取
   categories/        品类规格 spec、Profile、构建与校验 build（profiles/*.yaml）
   pipeline/
@@ -431,13 +425,13 @@ app/
     refine.py            成片精修（OpenFilm）
     cover_art/ / packaging.py / repurpose.py                 封面、标题包装、一稿多发
     aspect.py            画幅规格（横 / 竖的唯一来源）
-  team/              AI 团队：13 个角色 + scheduler + features/stats/playbook（复盘统计）+ views
+  team/              AI 团队：各角色 + scheduler（只跑机械角色）+ features/stats/playbook（复盘统计）+ views
   publish/           多平台发布：适配器契约、账号、文案、发布任务、浏览器会话、platforms/
   metrics/           数据抓取、快照、聚合
   db/                SQLite 访问层（按表拆分）
   web/               Jinja2 模板 + 原生 ES Module（零构建）
 motion/              HyperFrames 子工程：_shell.html / _lib.js / _viz.js / scenes / templates / regress
-scripts/             serve.ps1、motion_regress.py、look_samples.py、reset_to_gate.py 等
+scripts/             ensure_server / restart_server / serve.ps1、session_brief.py（SessionStart hook）、motion_regress.py 等
 tests/               pytest 用例 + verify_*（花钱自检）+ probe_*（网络探针）+ golden/
 data/                运行数据（gitignore）：projects / library / _cache / _browser / bgm / logs
 ```
@@ -449,7 +443,6 @@ data/                运行数据（gitignore）：projects / library / _cache /
 ```bash
 python -m pytest tests/ -q                     # 单元测试，不联网、不花额度
 python -m pytest tests/test_full_pipeline.py -q   # 端到端：走真的状态机与 lint
-python -m tests.verify_llm                     # 真实 LLM 自检（花额度）
 python -m tests.verify_direct                  # 方舟自检（花少量额度）
 python -m tests.verify_number_grounding        # 核对脚本数字是否真在引用的事实里
 ruff check app tests

@@ -264,16 +264,12 @@ MOTION_TIMEOUT = int(os.getenv("MOTION_TIMEOUT", "300"))
 #: 概念动画的浏览器 GPU:auto = 先试 GPU、卡死再退软件渲染;off = 直接软件渲染(锁屏跑批时用)
 MOTION_BROWSER_GPU = os.getenv("MOTION_BROWSER_GPU", "auto").strip().lower()
 
-#: 后台调度器的并发数:同时推进几个项目。
+#: 同时渲染几个项目(总管判断渲染名额是否占满时用)。
 #:
 #: 每一路都是重活 —— ffmpeg 子进程,加上概念动画的 Chrome(约 256MB/个)。
 #: 峰值 Chrome 进程数 ≈ `PIPELINE_CONCURRENCY` × `MOTION_WORKERS`,内存
 #: 吃紧就保持 1,确认有余量再往上调。
 PIPELINE_CONCURRENCY = int(os.getenv("PIPELINE_CONCURRENCY", "1"))
-
-#: 备料通道的并发数:同时有几个项目在采事实 / 写稿 / 做分镜(门禁 A 之前)。
-#: 这几步等的是 LLM 和网络,不占本机内存,所以和渲染分开算,不挤渲染名额。
-PREP_CONCURRENCY = int(os.getenv("PREP_CONCURRENCY", "2"))
 
 #: data/ 体积超过这个值就在首页提示(字节)。默认 10 GB。
 DATA_SIZE_WARN_BYTES = int(os.getenv("DATA_SIZE_WARN_BYTES", str(10 * 1024 ** 3)))
@@ -673,12 +669,26 @@ def project_dir(project_id: str) -> Path:
 # --------------------------------------------------------------------------
 # .env 自检
 # --------------------------------------------------------------------------
+#: 重构后已经没有代码读的键:还写在 .env 里不出错,只是没用,自检提示可以删
+RETIRED_ENV_KEYS: dict[str, str] = {
+    "TEXT_LLM": "文字工作改由 Claude Code 会话回答",
+    "SCRIPT_LLM": "文字工作改由 Claude Code 会话回答",
+    "ARK_TEXT_MODEL": "文字工作改由 Claude Code 会话回答",
+    "DEEPSEEK_API_KEY": "DeepSeek 通道已删",
+    "DEEPSEEK_BASE_URL": "DeepSeek 通道已删",
+    "DEEPSEEK_MODEL": "DeepSeek 通道已删",
+    "PREP_CONCURRENCY": "项目调度器已删",
+    "EDIT_V2_RERANK": "剪辑取材由 Claude 看图钉选",
+}
+
+
 def env_file_problems(path: Path | None = None) -> list[str]:
     """检查 .env 的常见坑,返回问题描述(空列表 = 没问题)。启动时记日志、进健康检查。
 
     - 同一个键写了多次:python-dotenv 取**最后一个**。曾出过事:后面一行空的 `KEY=`
       把前面填好的 Key 覆盖成空,服务看上去"没配 Key"。
     - 键名里有空格 / 等号前后有空格之类,dotenv 会当成另一个键,配置静默不生效。
+    - 已经没人读的旧键(`RETIRED_ENV_KEYS`):提示可以删。
     只看文件本身,不读值以外的东西;值不落进返回结果(可能是密钥)。
     """
     path = path or (BASE_DIR / ".env")
@@ -704,6 +714,8 @@ def env_file_problems(path: Path | None = None) -> list[str]:
         value = value.split(" #", 1)[0].strip().strip("'\"")
         seen.setdefault(key, []).append((n, bool(value)))
     for key, hits in seen.items():
+        if key in RETIRED_ENV_KEYS:
+            problems.append(f"{key}(第 {hits[0][0]} 行)已不再使用:{RETIRED_ENV_KEYS[key]},可以删掉")
         if len(hits) < 2:
             continue
         lines = "、".join(str(n) for n, _ in hits)
