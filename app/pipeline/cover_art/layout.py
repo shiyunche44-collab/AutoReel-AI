@@ -345,7 +345,7 @@ def question_part(title: str, subject: str) -> str:
             n += 1
         if n >= len(lead):
             break
-    rest = title[k + 1:].strip(" ,,::、")  # noqa: B005 - 按字符集去头尾标点
+    rest = title[k + 1:].strip(" ,，:：、")  # noqa: B005 - 按字符集去头尾标点
     return rest if len(rest) >= 5 else title
 
 

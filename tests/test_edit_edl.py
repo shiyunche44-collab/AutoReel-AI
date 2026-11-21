@@ -131,6 +131,21 @@ def test_hook_tail_shorter_than_min_shot_is_absorbed():
     assert tl.clips[-1].start + tl.clips[-1].dur == pytest.approx(3.3)
 
 
+def test_first_highlight_beat_does_not_double_its_keyword_under_the_hook():
+    # 首拍是 highlight:开场大字用了它的词，同一个词的贴纸不能同时压上去
+    short = edl.build_timeline([_spec(0, 3.0, layout="highlight", overlay={"lines": ["单挡够用"]}),
+                                _spec(1, 4.0)], [], size=(1080, 1920), fps=30,
+                               pick=_picker([]), beat_files={})
+    assert [o.type for o in short.overlays if o.start < 3.0] == ["hook"]
+    # 首拍够长：贴纸挪到大字之后
+    long = edl.build_timeline([_spec(0, 6.0, layout="highlight", overlay={"lines": ["单挡够用"]})],
+                              [], size=(1080, 1920), fps=30, pick=_picker([]), beat_files={})
+    hook = next(o for o in long.overlays if o.type == "hook")
+    kw = next(o for o in long.overlays if o.type == "keyword")
+    assert kw.start == pytest.approx(hook.start + hook.dur)
+    assert kw.start + kw.dur == pytest.approx(6.0)
+
+
 def test_card_beats_become_remotion_cards_with_footage():
     card = {"kind": "bars", "title": "续航", "columns": [], "source": "数据来源:官方 2",
             "rows": [{"label": "标准版", "values": ["620km"], "tag": "CLTC | 官方", "at": 0.5},

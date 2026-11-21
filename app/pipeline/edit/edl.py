@@ -607,6 +607,26 @@ def _hook_lines(spec: Any, title: str) -> list[str]:
     return [title] if title else []
 
 
+#: 开场大字之后，同一拍的关键词贴纸至少还要留多久才上屏
+AFTER_HOOK_MIN = 0.8
+
+
+def _after_hook(own: list[Overlay], hook_end: float) -> list[Overlay]:
+    """开场大字已经用了这一拍的关键词：同一拍的关键词贴纸挪到大字之后，剩得太短就不上。
+    两层同时上屏会是一张贴纸压在同样的大字上(SU7 实测：「单挡够用」重影 3 秒)。"""
+    if hook_end <= 0:
+        return own
+    out: list[Overlay] = []
+    for o in own:
+        if o.type not in ("keyword", "headline") or o.start >= hook_end:
+            out.append(o)
+            continue
+        rest = o.start + o.dur - hook_end
+        if rest >= AFTER_HOOK_MIN:
+            out.append(Overlay(round(hook_end, 3), round(rest, 3), o.type, dict(o.props)))
+    return out
+
+
 def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int, int],
                    fps: int, pick: Pick, beat_files: Mapping[int, str], title: str = "",
                    accent: str = "#FF5A1F", captions: Sequence[Mapping[str, Any]] = (),
@@ -777,15 +797,18 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
             first = False
         for x in run:
             s, (start, end) = beats[x], bounds[x]
+            hook_end = 0.0
             if start < HOOK_SECONDS and (s.layout == "hook" or s is beats[0]):
                 lines = _hook_lines(s, title)
                 if lines:
-                    tl.overlays.append(Overlay(start, round(min(end, HOOK_SECONDS + 0.5) - start, 3),
+                    hook_end = min(end, HOOK_SECONDS + 0.5)
+                    tl.overlays.append(Overlay(start, round(hook_end - start, 3),
                                                "hook", {"lines": lines}))
             if commercial:
-                tl.overlays.extend(commercial_overlays(s, start, end - start))
+                own = commercial_overlays(s, start, end - start)
             else:
-                tl.overlays.extend(beat_overlays(s, start, end - start))
+                own = beat_overlays(s, start, end - start)
+            tl.overlays.extend(_after_hook(own, hook_end))
             if remotion_card(s):
                 tl.overlays.append(card_overlay(s, start, end - start))
         i = last + 1

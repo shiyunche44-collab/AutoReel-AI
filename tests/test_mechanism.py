@@ -269,6 +269,9 @@ def test_teardown_cover_uses_question_and_dark_tone():
     assert tone.dark and tone.light_text
     assert cover_art.question_part("比亚迪秦L DM-i,多一道能量转换凭什么更省油?",
                                    "比亚迪秦L DM-i") == "多一道能量转换凭什么更省油?"
+    # 全角逗号也要剥掉(SU7 封面曾以「,只有一个挡…」开头)
+    assert cover_art.question_part("小米SU7，只有一个挡凭什么起步高速都够用",
+                                   "小米SU7") == "只有一个挡凭什么起步高速都够用"
     assert layout._ask_cuts("两升排量凭什么带得动一吨八的车?") == [7]
 
 

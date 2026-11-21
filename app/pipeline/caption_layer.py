@@ -27,7 +27,7 @@ _log = logging.getLogger(__name__)
 REMOTION_DIR = Path(__file__).resolve().parents[2] / "remotion"
 _CLI = Path("node_modules") / "@remotion" / "cli" / "remotion-cli.js"
 #: 版本进缓存键:组件改了(升这个数)旧缓存作废
-LAYER_VERSION = 1
+LAYER_VERSION = 2
 #: 单条显示字幕的字数上限(对标中位约 9 字,留一点余量)
 MAX_CHARS = 12
 RENDER_TIMEOUT = int(os.getenv("REMOTION_TIMEOUT", "1800"))
