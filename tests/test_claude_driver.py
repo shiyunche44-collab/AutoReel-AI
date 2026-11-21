@@ -582,7 +582,9 @@ def test_web_has_no_project_write_routes(store, monkeypatch):
     assert 'id="btn-gate-a"' not in page.text
 
 
-def test_team_is_off_by_default():
-    """制作改由 Claude Code 驱动:不设 TEAM_ENABLED 时团队不按节奏跑(重新导入 config 代价大,看源码)。"""
-    src = Path(config.__file__).read_text(encoding="utf-8")
-    assert 'TEAM_ENABLED = os.getenv("TEAM_ENABLED", "0")' in src
+def test_team_loop_only_runs_mechanical_roles():
+    """worker 只按节奏跑不调文字模型的机械角色;要思考的角色只由 CLI 跑。"""
+    from app import team
+
+    assert {r.name for r in team.roles() if r.auto} == {"asset", "publisher", "analyst",
+                                                         "compliance"}

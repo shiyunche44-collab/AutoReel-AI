@@ -8,8 +8,8 @@
 - 每条片的成本、各角色失败次数。
 
 **自动调参只动白名单**(`TUNABLES`),每个都有写死的上下限,一周最多动一步,存在 team_settings、
-每次都写变更日志;其他问题只给建议,不自动改。调好的值只在服务里生效
-(`apply()` 由 `playbook.install()` 调),测试 / 命令行跑的都是默认值。
+每次都写变更日志;其他问题只给建议,不自动改。调好的值只在命令行里生效
+(`apply()` 由 `playbook.install()` 调,见 `app/cli/__main__.py`),测试跑的都是默认值。
 """
 from __future__ import annotations
 
@@ -114,7 +114,7 @@ def tuned() -> dict[str, float]:
 
 
 def apply() -> None:
-    """把调过的值写进各模块(服务启动时由 `playbook.install()` 调)。"""
+    """把调过的值写进各模块(命令行启动时由 `playbook.install()` 调)。"""
     for key, t in TUNABLES.items():
         _DEFAULTS.setdefault(key, float(t.get()))
     for key, value in tuned().items():

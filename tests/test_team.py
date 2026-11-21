@@ -305,9 +305,9 @@ def test_tick_respects_pause(fresh_db, monkeypatch):
     team.set_paused(True)
     assert scheduler.tick(dt.datetime(2026, 10, 24, 9, 30)) == []
     team.set_paused(False)
+    # 只跑机械角色:要写字的角色由 Claude 定时任务调 `python -m app.cli team run`
     assert scheduler.tick(dt.datetime(2026, 10, 24, 9, 30)) == [
-        "scout", "events", "benchmark", "rapid", "chief", "editor", "asset", "producer", "repurpose", "publisher", "analyst",
-        "compliance", "engagement", "activator", "coach"]
+        "asset", "publisher", "analyst", "compliance"]
 
 
 # --------------------------------------------------------------------------

@@ -1,50 +1,56 @@
 """模型调用账本(`app/llm/ledger.py`):每次调用记一行,带调用方、项目 / 角色、token、耗时。"""
 from __future__ import annotations
 
+import sys
+import time
+
 import httpx
 import pytest
 
 from app import db
-from app.llm import deepseek as ds
 from app.llm import ledger
-from app.llm.base import LLMError, LLMTruncated
+from app.llm.base import LLMError
 
 
-class _Client:
-    replies: list = []
+class _Provider:
+    """最小的文字通道:按队列回放 (内容 | 异常, usage, finish),在出口记账(同真实通道的写法)。"""
 
-    def __init__(self, **_):
-        pass
+    name = "fake"
+    model = "m-1"
 
-    def __enter__(self):
-        return self
+    def __init__(self, replies):
+        self.replies = replies
 
-    def __exit__(self, *_):
-        return False
-
-    def post(self, url, headers=None, json=None):  # noqa: A002
-        r = _Client.replies.pop(0)
-        if isinstance(r, Exception):
-            raise r
-        status, body = r
-        return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+    def chat(self, system, user):
+        # 真实通道在 app.llm / app.providers 里,ledger.caller() 会跳过它们;这个假通道在测试模块,
+        # 所以直接把调用方帧报上去(caller 的跳帧另由看图那条测试覆盖)
+        frame = sys._getframe(1)
+        purpose = f"{frame.f_globals['__name__']}.{frame.f_code.co_name}"
+        started = time.monotonic()
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            ledger.record(kind="text", provider=self.name, model=self.model, started=started,
+                          ok=False, system=system, prompt_chars=len(system) + len(user),
+                          error=str(reply), purpose=purpose)
+            raise LLMError(str(reply))
+        content, usage, finish = reply
+        ok = finish != "length"
+        ledger.record(kind="text", provider=self.name, model=self.model, started=started, ok=ok,
+                      usage=usage, system=system, prompt_chars=len(system) + len(user),
+                      finish_reason=finish, error="" if ok else "输出被截断", purpose=purpose)
+        if not ok:
+            raise LLMError("截断")
+        return content
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client():
     db.init_db()
-    _Client.replies = []
-    monkeypatch.setattr(ds.httpx, "Client", _Client)
-    return _Client
+    return _Provider([])
 
 
 def _ok(content="{}", finish="stop", **usage):
-    return (200, {"choices": [{"finish_reason": finish, "message": {"content": content}}],
-                  "usage": usage})
-
-
-def _provider():
-    return ds.DeepSeekProvider(api_key="k", base_url="http://x", model="m-1")
+    return (content, usage, finish)
 
 
 def write_script_for_test(p):
@@ -56,7 +62,7 @@ def test_success_is_recorded_with_caller_tags_and_tokens(client):
     client.replies = [_ok(prompt_tokens=120, completion_tokens=30,
                           completion_tokens_details={"reasoning_tokens": 10})]
     with ledger.tag(project_id="p_1"), ledger.tag(role="editor"):
-        write_script_for_test(_provider())
+        write_script_for_test(client)
     [row] = db.recent_llm_calls()
     assert row["ok"] == 1 and row["kind"] == "text" and row["model"] == "m-1"
     assert row["purpose"].endswith("test_llm_ledger.write_script_for_test")
@@ -70,20 +76,16 @@ def test_tags_do_not_leak_out_of_the_block(client):
     client.replies = [_ok()]
     with ledger.tag(project_id="p_1"):
         pass
-    _provider().chat("s", "u")
+    client.chat("s", "u")
     assert db.recent_llm_calls()[0]["project_id"] == ""
 
 
 def test_failures_are_recorded(client):
-    client.replies = [(500, {"error": "boom"}), httpx.ConnectError("断了"),
+    client.replies = [RuntimeError("HTTP 500: boom"), RuntimeError("网络错误: 断了"),
                       _ok("半截", finish="length", completion_tokens=4096)]
-    p = _provider()
-    with pytest.raises(LLMError):
-        p.chat("s", "u")
-    with pytest.raises(LLMError):
-        p.chat("s", "u")
-    with pytest.raises(LLMTruncated):
-        p.chat("s", "u")
+    for _ in range(3):
+        with pytest.raises(LLMError):
+            client.chat("s", "u")
     rows = db.recent_llm_calls()
     assert [r["ok"] for r in rows] == [0, 0, 0]
     assert rows[0]["finish_reason"] == "length" and rows[0]["completion_tokens"] == 4096
@@ -97,7 +99,7 @@ def test_ledger_failure_never_breaks_the_call(client, monkeypatch):
 
     monkeypatch.setattr(db, "add_llm_call", boom)
     client.replies = [_ok('{"a": 1}')]
-    assert _provider().chat("s", "u") == '{"a": 1}'
+    assert client.chat("s", "u") == '{"a": 1}'
 
 
 def test_usage_summary_endpoint(client):
@@ -108,7 +110,7 @@ def test_usage_summary_endpoint(client):
     client.replies = [_ok(prompt_tokens=10, completion_tokens=5)] * 3
     with ledger.tag(project_id="p_1"):
         for _ in range(3):
-            _provider().chat("s", "u")
+            client.chat("s", "u")
     c = TestClient(app)
     rows = c.get("/api/llm/usage", params={"by": "project_id"}).json()["rows"]
     assert rows == [dict(rows[0], key="p_1", calls=3, errors=0, prompt_tokens=30,
@@ -135,7 +137,7 @@ def test_vision_calls_are_recorded(monkeypatch):
 
 def test_prune_keeps_recent_calls(client):
     client.replies = [_ok()]
-    _provider().chat("s", "u")
+    client.chat("s", "u")
     with db.connect() as conn:
         conn.execute("INSERT INTO llm_calls (at, kind, provider, model, latency_ms, ok)"
                      " VALUES (1.0, 'text', 'x', 'm', 1, 1)")

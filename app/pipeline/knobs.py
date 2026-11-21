@@ -17,7 +17,7 @@ cover_tone      封面 4 种底色                 统一风格封面 A 版底�
 **默认值 = 旋钮出现之前的常量**,老项目、测试和 golden 里画出来、说出来逐字不变。
 建项目时 `pick` 挑一组写进 `projects.variant`:
 
-- 服务里(`team.playbook.install` 挂上了手册)→ 按手册权重挑 + 30% 探索,配对实验点名了就照做;
+- 命令行里(`app/cli/__main__.py` 调 `team.playbook.install` 挂上了手册)→ 按手册权重挑 + 30% 探索,配对实验点名了就照做;
 - 没挂手册(测试、脚本)→ 全取默认值,一次随机数都不多抽。
 
 渲染时用 `use(variant)` 设当前项目的旋钮(contextvar,和 `looks.use` 一样),

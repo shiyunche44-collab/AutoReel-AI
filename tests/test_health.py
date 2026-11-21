@@ -176,18 +176,15 @@ def test_apply_restore_and_reset(fresh_db):
     assert library.CONFIRMED_VIDEO_TARGET == base_target
 
 
-def test_reset_endpoint(fresh_db):
-    from fastapi.testclient import TestClient
-
-    from app.main import app
+def test_reset_command(fresh_db, capsys):
+    from app.cli.main import OK, REJECTED, main
     from app.team import health
 
     fresh_db.set_team_setting(health.TUNING_KEY, {"tts_rounds": 7})
     health.apply()
-    c = TestClient(app)
-    assert c.post("/api/team/tuning/nope/reset").status_code == 404
-    assert c.post("/api/team/tuning/tts_rounds/reset").json() == {"ok": True}
-    assert c.post("/api/team/tuning/tts_rounds/reset").status_code == 404
+    assert main(["team", "tuning-reset", "nope"]) == REJECTED
+    assert main(["team", "tuning-reset", "tts_rounds"]) == OK
+    assert main(["team", "tuning-reset", "tts_rounds"]) == REJECTED
 
 
 # --------------------------------------------------------------------------

@@ -57,7 +57,6 @@ RESOURCES: dict[str, int] = {
 HANDLER_MODULES = (
     "app.pipeline.library.builder",
     "app.pipeline.edit.preview",
-    "app.team",
     "app.team.publisher",
 )
 

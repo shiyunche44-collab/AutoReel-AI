@@ -474,32 +474,6 @@ OUTRO_TEXT = os.getenv("OUTRO_TEXT", "关注我,看更多真实数据解读").st
 CONNECTOR_TIMEOUT_DEFAULT = 180
 
 
-#: 文字工作(事实抽取、写稿、选题、团队角色……)走哪个通道:
-#:   ark(默认)= 方舟 Agent Plan 上的 DeepSeek,复用 ARK_API_KEY / ARK_BASE_URL,模型 ARK_TEXT_MODEL;
-#:   deepseek = DeepSeek 官方接口,用 DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL。
-#: 2026-11-16 起默认走方舟;想退回官方接口设 TEXT_LLM=deepseek。
-def text_llm() -> str:
-    return os.getenv("TEXT_LLM", "ark").strip().lower() or "ark"
-
-
-def deepseek_api_key() -> str:
-    if text_llm() == "ark":
-        return os.getenv("ARK_API_KEY", "").strip()
-    return os.getenv("DEEPSEEK_API_KEY", "").strip()
-
-
-def deepseek_base_url() -> str:
-    if text_llm() == "ark":
-        return os.getenv("ARK_BASE_URL", "https://ark.cn-beijing.volces.com/api/plan/v3").rstrip("/")
-    return os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-
-
-def deepseek_model() -> str:
-    if text_llm() == "ark":
-        return os.getenv("ARK_TEXT_MODEL", "deepseek-v4.1-flash").strip() or "deepseek-v4.1-flash"
-    return os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
-
-
 DEFAULT_CATEGORY = os.getenv("DEFAULT_CATEGORY", "auto_long")
 
 
@@ -518,11 +492,11 @@ METRICS_ENABLED = os.getenv("METRICS_ENABLED", "1") not in ("0", "false", "False
 METRICS_INTERVAL_MIN = int(os.getenv("METRICS_INTERVAL_MIN", "30"))
 
 # --------------------------------------------------------------------------
-# AI 团队(app/team):情报 → 选题单 → 出片 的后台节奏
+# AI 团队(app/team):要思考的角色由 Claude 定时任务 + skills 跑(`python -m app.cli team`)
 # --------------------------------------------------------------------------
-#: 团队总开关,默认关(制作改由 Claude Code 驱动,见 make-video skill)。关着时各角色
-#: 不按节奏跑,页面上手动「立即运行」仍可用。
-TEAM_ENABLED = os.getenv("TEAM_ENABLED", "0") not in ("0", "false", "False")
+#: worker 是否按节奏跑团队的机械角色(发布状态同步、分析师抓指标、合规盯梢、素材官建池,
+#: 都不调文字模型)。默认开;测试 / 沙盒服务设 0 隔离。要思考的角色不受它管,只由 CLI 跑。
+TEAM_ENABLED = os.getenv("TEAM_ENABLED", "1") not in ("0", "false", "False")
 #: 团队做哪个品类
 TEAM_CATEGORY = os.getenv("TEAM_CATEGORY", "") or DEFAULT_CATEGORY
 #: 每天排几条

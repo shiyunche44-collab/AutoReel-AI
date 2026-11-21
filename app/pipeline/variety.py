@@ -213,7 +213,7 @@ def _rng(project_id: str) -> random.Random:
     return random.Random(int(digest[:16], 16))
 
 
-#: 复盘官的打法手册:`learned("opening")` → {写法: 权重}。启动时由 `team.playbook.install` 挂上,
+#: 复盘官的打法手册:`learned("opening")` → {写法: 权重}。命令行启动时由 `team.playbook.install` 挂上,
 #: 没挂 / 没结论时挑法和以前逐字一样(不多抽一次随机数)
 learned: Callable[[str], Mapping[str, float]] | None = None
 #: 有手册时也留这么多比例随便挑(探索),不然效果差的写法永远没机会翻身
@@ -223,7 +223,7 @@ EXPLORE = 0.3
 #: 统计要同一维度 3 条样本才下得了结论,而开头有五六种写法、均匀轮着挑的话要十几条
 #: 作品才凑得出第一条结论。计划说「这轮固定用某个开头」,就照做:连发 3 条同一个开头,
 #: 其余(结尾、视觉包)照常轮换 —— 一次只固定一个变量,才比得出是谁的功劳。
-#: 启动时由 `team.playbook.install` 挂上;没挂 / 计划做够了 → 照旧挑。
+#: 命令行启动时由 `team.playbook.install` 挂上;没挂 / 计划做够了 → 照旧挑。
 plan: Callable[..., Mapping[str, Any] | None] | None = None
 
 

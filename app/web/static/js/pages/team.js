@@ -4,6 +4,7 @@ import { toast } from '../ui/toast.js';
 import { initChrome } from '../ui/chrome.js';
 import { openModal, confirmDialog } from '../ui/modal.js';
 import { api } from '../api.js';
+import { askClaude } from '../ui/ask-claude.js';
 
 initChrome();
 
@@ -82,7 +83,7 @@ function pendingCard(item) {
           h('ul', { class: 'plan-evidence' }, evidence.map((e) => h('li', {}, e))))
       : null,
     h('div', { class: 'row plan-actions' },
-      act('批准', 'btn-primary', () => call(`/api/team/plan/${item.id}/approve`, '已批准'), 'check'),
+      act('批准', 'btn-primary', () => call(`批准选题 ${item.id}`, `plan approve ${item.id}`), 'check'),
       act('改', 'btn-ghost', () => editItem(item), 'pen'),
       act('驳回', 'btn-ghost', () => rejectItem(item), 'x'),
       h('span', { class: 'grow' }),
@@ -90,14 +91,17 @@ function pendingCard(item) {
   );
 }
 
-async function call(url, ok, body) {
-  try {
-    await api.post(url, body);
-    if (ok) toast(ok);
-    await load();
-  } catch (err) {
-    toast(err.message, { type: 'danger' });
-  }
+/** 命令行参数加引号(双引号里的双引号转义)。 */
+const q = (s) => `"${String(s ?? '').replace(/"/g, '\\"')}"`;
+
+/**
+ * 看板只读:改动交给 Claude Code。复制一句「做什么 + 对应命令」,粘贴进会话即可。
+ *
+ * @param {string} what 一句话说要做什么
+ * @param {string} cmd `python -m app.cli team` 之后的部分
+ */
+function call(what, cmd) {
+  return askClaude(`${what}:python -m app.cli team ${cmd}`);
 }
 
 const TOPIC_REASONS = ['车型不想做', '角度没意思', '最近做过类似的', '热度不够', '不适合本号'];
@@ -138,7 +142,7 @@ async function rejectItem(item) {
     title: '驳回这条选题?', body: `「${subjectLine(item)}」。空档会在主编下一轮补上。`,
     confirmText: '驳回', reasons: TOPIC_REASONS,
   });
-  if (res) await call(`/api/team/plan/${item.id}/reject`, '已驳回', res);
+  if (res) await call(`驳回选题 ${item.id}`, `plan reject ${item.id} --note ${q(res.note)}`);
 }
 
 async function startItem(item) {
@@ -147,13 +151,7 @@ async function startItem(item) {
     confirmText: '开工',
   });
   if (!yes) return;
-  try {
-    const res = await api.post(`/api/team/plan/${item.id}/start`);
-    toast('已开工', { action: { label: '打开项目', onClick: () => (location.href = `/project/${res.project_id}`) } });
-    await load();
-  } catch (err) {
-    toast(err.message, { type: 'danger', title: '开工失败' });
-  }
+  await call(`马上开工选题 ${item.id},建好项目后用 make-video 推进`, `plan start ${item.id}`);
 }
 
 function editItem(item) {
@@ -188,17 +186,12 @@ function editItem(item) {
   const { close } = openModal(content, { label: '改选题' });
   cancel.addEventListener('click', () => close(false));
   save.addEventListener('click', () => withLoading(save, async () => {
-    try {
-      await api.patch(`/api/team/plan/${item.id}`, {
-        subject: subject.value.trim(), angle: angle.value.trim(), hook: hook.value.trim(),
-        theme: theme.value, aspect: aspect.value, duration: Number(duration.value),
-      });
-      close(true);
-      toast('已保存');
-      await load();
-    } catch (err) {
-      toast(err.message, { type: 'danger' });
-    }
+    const sets = [
+      `subject=${subject.value.trim()}`, `angle=${angle.value.trim()}`, `hook=${hook.value.trim()}`,
+      `theme=${theme.value}`, `aspect=${aspect.value}`, `duration=${Number(duration.value)}`,
+    ].map(q).join(' ');
+    close(true);
+    await call(`改选题 ${item.id}`, `plan patch ${item.id} ${sets}`);
   }));
 }
 
@@ -236,7 +229,7 @@ function healthBanner(row) {
       body: '先去抖音创作者中心确认作品状态正常(没被限流、没下架)。恢复后排着的发布会按时发出。',
       confirmText: '恢复',
     });
-    if (yes) await call(`/api/team/accounts/${row.account_id}/resume`, '已恢复自动发布');
+    if (yes) await call(`恢复账号「${row.name}」自动发布`, `account-resume ${row.account_id}`);
   });
   return h('div', { class: 'callout tone-danger health-banner' }, icon('alert-circle'),
     h('div', { class: 'grow' }, h('strong', {}, `「${row.name}」已暂停自动发布`), ` · ${row.reason}`,
@@ -326,18 +319,11 @@ function reviewCard(item) {
       toast('至少选一个发布账号', { type: 'danger' });
       return;
     }
-    try {
-      const res = await api.post(`/api/team/plan/${item.id}/publish`, {
-        account_ids: ids, title: title.value.trim(), publish_at: new Date(at.value).getTime() / 1000,
-        pieces: pieces.picks(),
-      });
-      const extra = res.pieces?.length ? `;另排 ${res.pieces.join('、')}` : '';
-      toast(`已排 ${when(res.publish_at)} 发布(${res.created} 个账号)${extra}`);
-      (res.warnings || []).forEach((w) => toast(w, { type: 'warning' }));
-      await load();
-    } catch (err) {
-      toast(err.message, { type: 'danger', title: '没排上' });
-    }
+    const accs = ids.map((id) => `--account ${id}`).join(' ');
+    const picks = pieces.picks();
+    const extra = Object.keys(picks).length ? ` --pieces ${q(JSON.stringify(picks))}` : '';
+    await call(`成片 ${item.id} 审核通过,定时发布`,
+      `plan publish ${item.id} ${accs} --title ${q(title.value.trim())} --at ${q(at.value.replace('T', ' '))}${extra}`);
   }));
   const back = h('button', { class: 'btn btn-sm btn-ghost', type: 'button' }, icon('x', 'i-sm'), '打回');
   back.addEventListener('click', async () => {
@@ -345,45 +331,20 @@ function reviewCard(item) {
       title: '打回这条成片?', body: '「打回」这条就不发了;「按意见重做」会用同一选题重新制作,理由会写进新一版的写稿依据(最多返工 2 次)。',
       confirmText: '打回', redoText: '按意见重做', reasons: CUT_REASONS,
     });
-    if (res) await call(`/api/team/plan/${item.id}/reject-cut`, res.redo ? '已打回,按意见重做' : '已打回', res);
+    if (res) await call(res.redo ? `打回成片 ${item.id},按意见重做` : `打回成片 ${item.id}`,
+      `plan reject-cut ${item.id} --note ${q(res.note)}${res.redo ? ' --redo' : ''}`);
   });
   // 精修:Studio 里改字幕,点「应用」重出成片。Studio 只在本机 127.0.0.1 能打开
   const refineBtns = [];
   if (DATA.refine) {
     const open = h('button', { class: 'btn btn-sm btn-ghost', type: 'button',
       title: '在 OpenFilm Studio 里改字幕(只能在这台电脑上打开)' }, icon('pen', 'i-sm'), '精修字幕');
-    open.addEventListener('click', () => withLoading(open, async () => {
-      try {
-        const res = await api.post(`/api/team/plan/${item.id}/refine/open`);
-        window.open(res.url, '_blank');
-        toast(res.pending ? `接着上次的改动(${res.pending} 句没应用)` : '已在 Studio 打开,改完回来点「应用精修」');
-      } catch (err) {
-        toast(err.message, { type: 'danger', title: '没打开 Studio' });
-      }
-    }));
+    open.addEventListener('click', () => withLoading(open, () =>
+      call(`在 Studio 里精修成片 ${item.id} 的字幕`, `plan refine open ${item.id}`)));
     const apply = h('button', { class: 'btn btn-sm btn-ghost', type: 'button',
       title: '把 Studio 里改的字幕应用到成片(要重新合成一遍,几分钟)' }, icon('refresh', 'i-sm'), '应用精修');
-    // 后台跑:点一下立刻返回,这里每 3 秒问一次进度,直到出结果
-    const watchApply = async () => {
-      for (;;) {
-        const job = await api.get(`/api/team/plan/${item.id}/refine/status`);
-        if (job.state === 'failed') throw new Error(job.error || '应用失败');
-        if (job.state !== 'running') return job.result || {};
-        await new Promise((r) => setTimeout(r, 3000));
-      }
-    };
-    apply.addEventListener('click', () => withLoading(apply, async () => {
-      try {
-        await api.post(`/api/team/plan/${item.id}/refine/apply`);
-        toast('已开始应用,后台重出成片,完成后会提示', { title: '应用精修' });
-        const res = await watchApply();
-        toast(res.changed ? `已改 ${res.changed} 句字幕,成片已重出` : 'Studio 里没有字幕改动');
-        (res.warnings || []).forEach((w) => toast(w, { type: 'warning' }));
-        await load();
-      } catch (err) {
-        toast(err.message, { type: 'danger', title: '没应用上' });
-      }
-    }));
+    apply.addEventListener('click', () => withLoading(apply, () =>
+      call(`把 Studio 里改的字幕应用到成片 ${item.id}`, `plan refine apply ${item.id}`)));
     refineBtns.push(open, apply);
   }
   const portrait = item.aspect === '9:16';
@@ -420,13 +381,13 @@ function planRow(item) {
   const retry = held
     ? h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: '在项目页改好后点这里,制片下一轮重新过闸',
-      onclick: (e) => withLoading(e.currentTarget, () => call(`/api/team/plan/${item.id}/retry-gate`, '下一轮重新过闸')),
+      onclick: (e) => withLoading(e.currentTarget, () => call(`选题 ${item.id} 改好了,清掉门禁拦截`, `plan retry-gate ${item.id}`)),
     }, icon('refresh', 'i-sm'), '重试')
     : null;
   const redo = item.status === 'failed'
     ? h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: '按失败原因重开一条(有返工上限)',
-      onclick: (e) => withLoading(e.currentTarget, () => call(`/api/team/plan/${item.id}/redo`, '已重开一条', { note: item.note || '' })),
+      onclick: (e) => withLoading(e.currentTarget, () => call(`按失败原因重开选题 ${item.id}`, `plan redo ${item.id} --note ${q(item.note || '')}`)),
     }, icon('refresh', 'i-sm'), '重做')
     : null;
   const tail = item.status === 'scheduled' && item.publish_at ? `发布 ${when(item.publish_at)}` : '';
@@ -616,7 +577,7 @@ function eventRow(e) {
       : h('span', { class: 'subtle small' }, e.source === 'manual' ? '手填' : ''),
     h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: '不算这个事件',
-      onclick: (ev) => withLoading(ev.currentTarget, () => call(`/api/team/events/${e.id}/dismiss`, '已去掉')),
+      onclick: (ev) => withLoading(ev.currentTarget, () => call(`划掉行业事件「${e.title}」`, `events dismiss ${e.id}`)),
     }, icon('x', 'i-sm')));
 }
 
@@ -634,15 +595,14 @@ function benchRow(a) {
     h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: a.enabled ? '暂停看这个号' : '恢复看这个号',
       onclick: (ev) => withLoading(ev.currentTarget, () =>
-        call(`/api/team/benchmark/accounts/${a.id}/toggle`, a.enabled ? '已暂停' : '已恢复', { enabled: !a.enabled })),
+        call(`${a.enabled ? '暂停' : '恢复'}对标号「${name}」`, `bench ${a.enabled ? 'off' : 'on'} ${a.id}`)),
     }, icon(a.enabled ? 'pause' : 'play', 'i-sm')),
     h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: '删掉(连同抓到的作品)',
       onclick: (ev) => withLoading(ev.currentTarget, async () => {
         const yes = await confirmDialog({ title: `删掉对标账号「${name}」?`, body: '抓到的作品数据一起删,之后可以再加。', confirmText: '删掉', tone: 'danger' });
         if (!yes) return;
-        await api.del(`/api/team/benchmark/accounts/${a.id}`).catch((err) => toast(err.message, { type: 'danger' }));
-        await load();
+        await call(`删掉对标号「${name}」`, `bench remove ${a.id}`);
       }),
     }, icon('trash', 'i-sm')));
 }
@@ -698,7 +658,7 @@ function tuningRow(t) {
     h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button',
       onclick: (e) => withLoading(e.currentTarget, () => call(
-        `/api/team/tuning/${encodeURIComponent(t.key)}/reset`, '已恢复默认')),
+        `把「${t.label}」恢复默认`, `tuning-reset ${t.key}`)),
     }, icon('refresh', 'i-sm'), '恢复默认'));
 }
 
@@ -708,8 +668,7 @@ function learningRow(l) {
     class: 'btn btn-sm btn-ghost', type: 'button',
     title: off ? '恢复后重新回灌' : '觉得这条是巧合(比如那周是热点带的)就停用,停用的不回灌',
     onclick: (e) => withLoading(e.currentTarget, () => call(
-      `/api/team/learnings/${encodeURIComponent(l.id)}/status`, off ? '已恢复' : '已停用',
-      { status: off ? 'active' : 'off' })),
+      `${off ? '恢复' : '停用'}打法手册里的结论 ${l.id}`, `learning ${q(l.id)} ${off ? 'active' : 'off'}`)),
   }, icon(off ? 'play' : 'pause', 'i-sm'), off ? '恢复' : '停用');
   const ev = (l.evidence || []).map((x) => `《${x.title}》${x.lift}×`).join('\n');
   const bench = l.source === 'benchmark';
@@ -749,18 +708,18 @@ function commentRow(c) {
   });
   const kind = h('select', {
     class: 'select comment-kind', disabled: locked, title: '分错了就改',
-    onchange: (e) => call('/api/team/comments/edit', '已改分类', { id: c.id, kind: e.target.value }),
+    onchange: (e) => call(`评论 ${c.id} 改分类`, `comments edit ${c.id} --kind ${e.target.value}`),
   }, Object.entries(KIND_LABEL).map(([k, v]) => h('option', { value: k, selected: k === c.kind }, v)));
   const reply = h('textarea', {
     class: 'input comment-reply', rows: '2', maxlength: '80', disabled: locked,
     placeholder: c.kind === 'ad' ? '广告不回' : '写回复',
   }, c.reply_draft || '');
   reply.addEventListener('change', () =>
-    call('/api/team/comments/edit', '回复已改,批准后才发', { id: c.id, reply: reply.value }));
+    call(`改评论 ${c.id} 的回复(批准后才发)`, `comments edit ${c.id} --reply ${q(reply.value)}`));
   const act = (label, cls, fn, ic, title) =>
     h('button', { class: `btn btn-sm ${cls}`, type: 'button', title, disabled: locked,
       onclick: (e) => withLoading(e.currentTarget, fn) }, ic ? icon(ic, 'i-sm') : null, label);
-  const decide = (action, ok) => call('/api/team/comments/decide', ok, { ids: [c.id], action });
+  const decide = (action, what) => call(`${what}评论 ${c.id}`, `comments decide ${action} ${c.id}`);
   const [stateText, stateTone] = REPLY_STATE[c.reply_state] || [c.reply_state, 'neutral'];
   const pooled = c.topic_state !== 'dismissed';
   return h('div', { class: 'comment-row' },
@@ -782,12 +741,12 @@ function commentRow(c) {
       reply),
     h('div', { class: 'comment-actions' },
       c.reply_state === 'approved'
-        ? act('撤回', 'btn-ghost', () => decide('reset', '已退回草稿'), 'refresh')
-        : act('批准', 'btn-primary', () => decide('approve', '已批准,运营官下一轮发'), 'check'),
-      act('不回', 'btn-ghost', () => decide('skip', '这条不回了'), 'x'),
+        ? act('撤回', 'btn-ghost', () => decide('reset', '撤回'), 'refresh')
+        : act('批准', 'btn-primary', () => decide('approve', '批准回复'), 'check'),
+      act('不回', 'btn-ghost', () => decide('skip', '不回'), 'x'),
       c.kind === 'question'
         ? act(pooled ? '不进选题池' : '进选题池', 'btn-ghost',
-            () => call('/api/team/comments/topic', pooled ? '不给主编看了' : '主编下一轮会看到', { id: c.id, pooled: !pooled }),
+            () => call(`评论 ${c.id} ${pooled ? '移出' : '放进'}选题池`, `comments topic ${c.id} ${pooled ? 'off' : 'on'}`),
             pooled ? 'x' : 'plus', '观众问的会附在主编排选题的提示词里')
         : null));
 }
@@ -949,15 +908,6 @@ function renderIteration() {
 // ---------------------------------------------------------------------------
 // 你的审核偏好
 // ---------------------------------------------------------------------------
-async function prefCall(method, url, body, ok) {
-  try {
-    await api[method](url, body);
-    if (ok) toast(ok);
-    await load();
-  } catch (err) {
-    toast(err.message, { type: 'danger' });
-  }
-}
 
 function editPreference(p) {
   const input = h('input', { class: 'input', value: p.text, maxlength: '60' });
@@ -971,8 +921,8 @@ function editPreference(p) {
   const { close } = openModal(content, { label: '改这条偏好' });
   cancel.addEventListener('click', () => close(false));
   save.addEventListener('click', () => withLoading(save, async () => {
-    await prefCall('patch', `/api/team/preferences/${p.id}`, { text: input.value.trim() }, '已保存');
     close(true);
+    await call(`改审核偏好 ${p.id}`, `prefs update ${p.id} --text ${q(input.value.trim())}`);
   }));
 }
 
@@ -988,10 +938,9 @@ function preferenceRow(p) {
     off ? badge('已停用', 'neutral') : null,
     btn('改', 'pen', '改写这条', async () => editPreference(p)),
     btn(off ? '恢复' : '停用', off ? 'play' : 'pause', off ? '恢复后重新带进提示词' : '停用的不带进提示词,复盘也不会再归纳出来',
-      () => prefCall('patch', `/api/team/preferences/${p.id}`, { status: off ? 'active' : 'off' },
-        off ? '已恢复' : '已停用')),
+      () => call(`${off ? '恢复' : '停用'}审核偏好 ${p.id}`, `prefs update ${p.id} --status ${off ? 'active' : 'off'}`)),
     p.source === 'manual'
-      ? btn('删', 'trash', '删掉这条', () => prefCall('del', `/api/team/preferences/${p.id}`, undefined, '已删除'))
+      ? btn('删', 'trash', '删掉这条', () => call(`删掉审核偏好 ${p.id}`, `prefs remove ${p.id}`))
       : null);
 }
 
@@ -1000,7 +949,7 @@ function renderPreference() {
   const add = h('input', { class: 'input grow', maxlength: '60', placeholder: '自己加一条,比如:标题别用问号结尾' });
   const addBtn = h('button', { class: 'btn btn-sm', type: 'button' }, icon('plus', 'i-sm'), '加');
   const submit = () => add.value.trim() && withLoading(addBtn,
-    () => prefCall('post', '/api/team/preferences', { text: add.value.trim() }, '已加'));
+    () => call('加一条审核偏好', `prefs add ${q(add.value.trim())}`));
   addBtn.addEventListener('click', submit);
   add.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   $('#pref-list').replaceChildren(
@@ -1012,8 +961,8 @@ function renderPreference() {
   const toggle = h('button', {
     class: 'btn btn-sm btn-ghost', type: 'button',
     title: '主编排选题时乘上你对这类车型 / 片型的通过率(0.7–1.3)',
-    onclick: (e) => withLoading(e.currentTarget, () => prefCall('post', '/api/team/preferences/rate',
-      { enabled: !pf.rate_on }, pf.rate_on ? '已关:排序不看通过率' : '已开:排序乘上通过率')),
+    onclick: (e) => withLoading(e.currentTarget, () => call(
+      `${pf.rate_on ? '关掉' : '打开'}选题排序的通过率乘数`, `prefs rate ${pf.rate_on ? 'off' : 'on'}`)),
   }, icon(pf.rate_on ? 'pause' : 'play', 'i-sm'), pf.rate_on ? '停用' : '启用');
   $('#pref-rates').replaceChildren(
     h('div', { class: 'row' },
@@ -1032,7 +981,7 @@ async function decidePicked(action, ok) {
   const ids = [...PICKED];
   PICKED.clear();
   pickedButtons();
-  await call('/api/team/comments/decide', ok, { ids, action });
+  await call(`${ok} ${ids.length} 条评论`, `comments decide ${action} ${ids.join(' ')}`);
 }
 
 function empty(text) {
@@ -1142,10 +1091,10 @@ function render() {
 
   const state = $('#team-state');
   const off = !DATA.enabled;
-  state.textContent = off ? '已关闭(TEAM_ENABLED=0)' : DATA.paused ? '已暂停' : '运行中';
+  state.textContent = off ? '机械角色已关(TEAM_ENABLED=0)' : DATA.paused ? '机械角色已暂停' : '机械角色运行中';
   state.className = `badge tone-${off || DATA.paused ? 'neutral' : 'success'}`;
   const pauseBtn = $('#btn-pause');
-  pauseBtn.querySelector('span').textContent = DATA.paused ? '恢复团队' : '暂停团队';
+  pauseBtn.querySelector('span').textContent = DATA.paused ? '恢复机械角色' : '暂停机械角色';
   pauseBtn.disabled = off;
 }
 
@@ -1165,21 +1114,19 @@ document.addEventListener('click', (e) => {
     : null;
   if (!btn) return;
   withLoading(btn, async () => {
-    await call(`/api/team/roles/${btn.dataset.run}/run`, '已让它开始干活,稍后看动态');
+    await call(`跑一次团队角色 ${btn.dataset.run}`, `run ${btn.dataset.run}`);
   });
 });
 
 $('#btn-approve-all').addEventListener('click', (e) =>
   withLoading(e.currentTarget, async () => {
-    const res = await api.post('/api/team/plan/approve-all').catch((err) => toast(err.message, { type: 'danger' }));
-    if (res) toast(`批准了 ${res.approved} 条`);
-    await load();
+    await call('批准全部待批选题', 'plan approve --all');
   }));
 
 $('#btn-approve-picked').addEventListener('click', (e) =>
-  withLoading(e.currentTarget, () => decidePicked('approve', '已批准,运营官下一轮发(或点「现在拉评论 / 发已批的」)')));
+  withLoading(e.currentTarget, () => decidePicked('approve', '批准回复')));
 $('#btn-skip-picked').addEventListener('click', (e) =>
-  withLoading(e.currentTarget, () => decidePicked('skip', '这些不回了')));
+  withLoading(e.currentTarget, () => decidePicked('skip', '不回')));
 
 $('#auto-thanks').addEventListener('change', async (e) => {
   const on = e.target.checked;
@@ -1191,7 +1138,8 @@ $('#auto-thanks').addEventListener('change', async (e) => {
     });
     if (!yes) { e.target.checked = false; return; }
   }
-  await call('/api/team/comments/auto-thanks', on ? '感谢类自动回已打开' : '已关闭,全部回复都等你批', { enabled: on });
+  e.target.checked = !on;  // 看板不改状态,等 Claude 改完刷新
+  await call(`${on ? '打开' : '关掉'}感谢类自动回`, `comments auto-thanks ${on ? 'on' : 'off'}`);
 });
 
 $('#active-enabled').addEventListener('change', async (e) => {
@@ -1204,27 +1152,34 @@ $('#active-enabled').addEventListener('change', async (e) => {
     });
     if (!yes) { e.target.checked = true; return; }
   }
-  await call('/api/team/active/toggle', on ? '活跃官已启用' : '活跃官已停', { enabled: on });
+  e.target.checked = !on;
+  await call(`${on ? '启用' : '停掉'}活跃官`, `active ${on ? 'on' : 'off'}`);
 });
 
-function formSubmit(sel, url, ok) {
-  const form = $(sel);
+/**
+ * @param {string} sel
+ * @param {(b: Record<string, string>) => [string, string]} toCmd 表单 → [做什么, 命令]
+ */
+function formSubmit(sel, toCmd) {
+  const form = /** @type {HTMLFormElement} */ ($(sel));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const body = Object.fromEntries(new FormData(form).entries());
+    const body = /** @type {Record<string, string>} */ (Object.fromEntries(
+      [...new FormData(form).entries()].map(([k, v]) => [k, String(v)])));
     withLoading(form.querySelector('button[type=submit]'), async () => {
-      const res = await api.post(url, body).catch((err) => toast(err.message, { type: 'danger' }));
-      if (res) { toast(ok); form.reset(); }
-      await load();
+      const [what, cmd] = toCmd(body);
+      if (await call(what, cmd)) form.reset();
     });
   });
 }
-formSubmit('#event-form', '/api/team/events', '记上了');
-formSubmit('#bench-form', '/api/team/benchmark/accounts', '加上了,对标分析员下一轮会看它');
+formSubmit('#event-form', (b) => [`记一个行业事件「${b.title}」`,
+  `events add ${b.day} ${q(b.title)} --kind ${b.kind || 'other'}${b.car ? ` --car ${q(b.car)}` : ''}`]);
+formSubmit('#bench-form', (b) => ['加一个对标号',
+  `bench add ${q(b.target)}${b.note ? ` --note ${q(b.note)}` : ''}`]);
 
 $('#btn-pause').addEventListener('click', (e) =>
   withLoading(e.currentTarget, async () => {
-    await call('/api/team/pause', DATA.paused ? '团队已恢复' : '团队已暂停', { paused: !DATA.paused });
+    await call(`${DATA.paused ? '恢复' : '暂停'} worker 的机械角色`, `pause ${DATA.paused ? 'off' : 'on'}`);
   }));
 
 load();

@@ -15,6 +15,7 @@ from ..llm import handoff
 from ..llm.base import LLMOutputInvalid
 from ..state import GATE_STATES, TERMINAL_STATES, State
 from . import ops
+from . import team as team_cli
 
 log = logging.getLogger(__name__)
 
@@ -199,8 +200,17 @@ def cmd_ask_answer(args: argparse.Namespace) -> dict[str, Any]:
         data = handoff.put_answer(args.project, args.id, _read_input(args.file))
     except LLMOutputInvalid as exc:
         raise Rejected(str(exc)) from exc
-    return {"id": args.id, "saved": True, "keys": sorted(data),
-            "next": f"python -m app.cli step {args.project}"}
+    nxt = (f"python -m app.cli team run {data_role(args.id)}" if args.project == handoff.TEAM_SCOPE
+           else f"python -m app.cli step {args.project}")
+    return {"id": args.id, "saved": True, "keys": sorted(data), "next": nxt}
+
+
+def data_role(rid: str) -> str:
+    """团队请求是哪个角色等着的(`team.run_role` 把等待记成一次 waiting 运行);认不出留占位。"""
+    for run in db.list_team_runs(limit=40):
+        if run.get("status") == "waiting" and rid in (run.get("summary") or ""):
+            return str(run.get("role") or "<角色>")
+    return "<角色>"
 
 
 # --------------------------------------------------------------------------
@@ -1063,6 +1073,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     op = add("ops", lambda a: None, "运维:删项目、改视觉包 / 预算、发布、登录、过验证码、解冷却")
     ops.register(op.add_subparsers(dest="ops_cmd", required=True), add)
+    tm = add("team", lambda a: None, "AI 团队:status / run <角色> / plan / comments / playbook …")
+    team_cli.register(tm.add_subparsers(dest="team_cmd", required=True), add)
     return parser
 
 

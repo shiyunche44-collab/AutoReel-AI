@@ -1,7 +1,9 @@
-"""团队的后台节奏线程。
+"""团队机械角色的后台节奏线程(只在 worker 里跑)。
+
+只跑 `Role.auto` 的角色:发布状态同步、分析师、合规、素材官 —— 都不调文字模型。
+要思考的角色(简报、选题、复盘……)由 Claude 定时任务调 `python -m app.cli team run` 跑。
 
 写法同 `metrics/worker.py`:守护线程、每分钟醒一次、单次异常不退出。
-不放进 FastAPI 的事件循环 —— 抓热点、调 LLM 动辄几十秒,会卡住整个 Web。
 """
 from __future__ import annotations
 
@@ -22,12 +24,14 @@ _stop = threading.Event()
 
 
 def tick(now: dt.datetime | None = None) -> list[str]:
-    """把到点的角色挨个跑一遍。返回跑了哪些(测试用)。"""
+    """把到点的机械角色挨个跑一遍。返回跑了哪些(测试用)。"""
     if not config.TEAM_ENABLED or paused():
         return []
     now = now or dt.datetime.now()
     ran = []
     for r in roles():
+        if not r.auto:
+            continue
         last = db.last_team_run(r.name)
         if not is_due(r.cadence, now, last["started_at"] if last else None):
             continue
@@ -47,9 +51,6 @@ def _loop() -> None:
 
 def start() -> None:
     global _thread
-    from . import playbook
-
-    playbook.install()  # 打法手册回灌到变体 / 标题顺序(只在服务里挂,测试不受影响)
     with _lock:
         if _thread and _thread.is_alive():
             return

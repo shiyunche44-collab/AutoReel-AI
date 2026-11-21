@@ -90,18 +90,18 @@ def test_worker_exits_when_lock_is_taken(monkeypatch):
     assert asyncio.run(worker._serve(asyncio.Event())) == worker.EXIT_LOCKED
 
 
-def test_manual_team_run_is_a_job_not_a_thread():
-    """手动跑角色交给 worker(持久化任务),Web 进程里不再起线程。"""
+def test_team_roles_run_from_cli_not_web(capsys):
+    """Web 是只读看板:跑角色只走 `python -m app.cli team run`,不再有 Web 写接口。"""
     from fastapi.testclient import TestClient
 
-    from app import jobs, team
+    from app.cli.main import REJECTED, main
     from app.main import app
 
     client = TestClient(app)
-    assert client.post("/api/team/roles/scout/run").json() == {"ok": True}
-    assert client.post("/api/team/roles/scout/run").json() == {"ok": True}   # 去重,不报错
-    assert jobs.active(team.ROLE_JOB, "scout")
-    assert client.post("/api/team/roles/nope/run").status_code == 404
+    assert client.post("/api/team/roles/scout/run").status_code in (404, 405)
+    assert client.post("/api/team/plan/approve-all").status_code in (404, 405)
+    assert main(["team", "run", "nope"]) == REJECTED
+    assert "没有这个角色" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("path", sorted(Path("scripts").glob("*.ps1")))

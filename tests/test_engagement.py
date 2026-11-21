@@ -111,7 +111,8 @@ def test_llm_reply_checked_falls_back_to_template(fresh_db):
             ]}
 
     fetch = _fetch({"w1": [_raw("c1", "续航多少"), _raw("c2", "牛"), _raw("c3", "哈哈")]})
-    engagement.collect(fetch=fetch, llm=LLM())
+    engagement.collect(fetch=fetch)
+    engagement.redraft(LLM())
     c1, c2, c3 = (fresh_db.get_comment(c) for c in ("c1", "c2", "c3"))
     assert c1["reply_source"] == "template" and c1["kind_source"] == "llm"
     assert (c2["reply_draft"], c2["reply_source"]) == ("谢谢,下期见", "llm")

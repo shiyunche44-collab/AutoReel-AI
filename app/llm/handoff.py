@@ -45,9 +45,15 @@ def request_id(system: str, user: str, required_keys: list[str] | None) -> str:
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
 
 
+#: 团队角色(简报、选题、复盘……)的请求不属于哪个项目,落在 `data/_claude/team/`
+TEAM_SCOPE = "team"
+
+
 def folder(project_id: str) -> Path:
     from .. import config
 
+    if project_id == TEAM_SCOPE:
+        return config.DATA_DIR / "_claude" / TEAM_SCOPE
     return config.project_dir(project_id) / DIRNAME
 
 
@@ -112,7 +118,7 @@ def put_answer(project_id: str, rid: str, answer: dict[str, Any] | str) -> dict[
 
 
 class ClaudeHandoff:
-    """文字模型通道:回答由 Claude Code 会话写在项目目录里。"""
+    """文字模型通道:回答由 Claude Code 会话写在项目目录里(`TEAM_SCOPE` 时写在团队目录)。"""
 
     name = PROVIDER
     model = MODEL

@@ -48,7 +48,7 @@ python run.py --port 8849       # 开发服务(.claude/launch.json 里有 dev / 
 - `tests/conftest.py` 的 autouse fixture 已把 `DATA_DIR` 指到临时目录;别用 `monkeypatch.undo()`(会连它一起撤掉,改用 `monkeypatch.context()`)。测试里调用 `orchestrator.create_project` 等会写库的函数,仍**建议用临时库 fixture**(参考 `tests/test_activator.py` 的 `fresh_db`)。曾有测试把行漏进真实的库(现在是 `data/AutoReel-AI.db`)。
 - `tests/conftest.py` 已把 BGM 曲库重定向到 tmp,别绕开。
 - 提示词有黄金快照 `tests/golden/auto_long_prompts.json`。改 prompt 后用 `tests/test_profile_vocab.py` 里的 `regen_golden` 重生成,并在 diff 里确认只有预期变化。
-- `playbook.install()` 只在 `team.scheduler.start()` 里调用,所以测试和黄金快照不受学习权重影响。别在别处调用它。
+- `playbook.install()` 只在 `app/cli/__main__.py`(命令行入口)里调用;测试直接调 `main()`,所以测试和黄金快照不受学习权重影响。别在别处调用它。
 - 不要给临时脚本起标准库同名(`tokenize.py` 之类):会遮蔽 stdlib,曾导致迁移被重跑。
 - `probe_*.py` 是联网探针,`verify_*.py` 会烧真实额度,都不要当成普通测试跑。
 

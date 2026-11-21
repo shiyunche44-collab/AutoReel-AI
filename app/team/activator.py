@@ -628,7 +628,6 @@ def execute_batch(items: list[dict[str, Any]], day: str, now: float,
 
 def run(now: float | None = None) -> str:
     """角色入口:到点就做一个批次。"""
-    from .. import team
     from ..publish.base import PublishError
     from ..publish.platforms.douyin_outreach import VerificationNeeded
 
@@ -659,7 +658,8 @@ def run(now: float | None = None) -> str:
     batch = int(pending[0]["batch"])
     items = [it for it in pending if int(it["batch"]) == batch]
     try:
-        out = execute_batch(items, day, now, llm=team.text_llm())
+        # 去别人作品下留言的文案用规则模板(要不要交给 Claude 写留作后续单独决定)
+        out = execute_batch(items, day, now, llm=None)
     except VerificationNeeded as exc:
         stop_for_today(str(exc))
         raise TeamError(str(exc)) from exc

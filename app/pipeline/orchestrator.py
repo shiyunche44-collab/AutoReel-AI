@@ -44,8 +44,7 @@ log = logging.getLogger(__name__)
 
 #: 需要 LLM 的阶段在缺 Key 时的提示
 LLM_REQUIRED_HINT = (
-    "未配置文字模型的 Key(TEXT_LLM=ark 用 ARK_API_KEY,=deepseek 用 DEEPSEEK_API_KEY)。"
-    "请在 .env 填入后重启服务。"
+    "这一步需要文字模型,但没拿到 Claude 交接(项目要由 Claude Code 会话用 `python -m app.cli step` 推进)。"
 )
 
 class PipelineError(RuntimeError):
@@ -563,7 +562,7 @@ def _stage_facts_resolved(c: _Ctx) -> dict[str, Any]:
                 db.write_json(project_id, "review_brief.json", brief)
                 slots = script_gen.align_slots(slots, brief, profile)
                 plan = [s.section for s in slots]
-        # 服务里先写几版第一句、评审挑一句(`script_gen.hook_candidates`,默认不挑);
+        # 命令行里先写几版第一句、评审挑一句(`script_gen.hook_candidates`,默认不挑);
         # 落选的连分数存下来,复盘时对照
         picked = None
         if script_gen.hook_candidates >= 2:

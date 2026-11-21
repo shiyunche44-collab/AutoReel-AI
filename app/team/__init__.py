@@ -23,14 +23,15 @@ log = logging.getLogger(__name__)
 
 
 def text_llm():
-    """团队角色用的文字模型(DeepSeek);没配 Key 返回 None。
+    """团队角色的文字大脑:Claude Code 会话(请求落 `data/_claude/team/`,见 llm/handoff.py)。
 
-    流水线已经不用文字模型(Claude 是唯一的文字大脑);团队在阶段 3 改成 Claude 定时任务
-    + skills 之前还靠它,迁完连同 `llm/deepseek.py` 一起删。测试替身打这里。"""
-    from ..llm.deepseek import DeepSeekProvider
+    要思考的角色(简报、选题、快反、行业日历、复盘、分发、活跃官)只由 CLI
+    `python -m app.cli team run <角色>` 跑:走到要写字的地方抛 `NeedsClaude` 停下,
+    Claude 用 `team ask answer` 回答后再跑一次。worker 只按节奏跑 `auto` 的机械角色。
+    测试替身打这里。"""
+    from ..llm.handoff import TEAM_SCOPE, ClaudeHandoff
 
-    deepseek = DeepSeekProvider()
-    return deepseek if deepseek.available() else None
+    return ClaudeHandoff(TEAM_SCOPE)
 
 
 class TeamError(RuntimeError):
@@ -112,6 +113,8 @@ class Role:
     cadence: Cadence
     #: 执行入口,返回一句话总结
     run: Callable[[], str] = field(compare=False)
+    #: worker 按节奏自动跑(只给不调文字模型的机械角色);其余只由 CLI / Claude 定时任务触发
+    auto: bool = False
 
 
 def roles() -> list[Role]:
@@ -137,7 +140,7 @@ def roles() -> list[Role]:
         Role("editor", "主编", "读最新热点,给未来几天的空档排选题(去重、冷却、按热度),等你批",
              Cadence("daily", ("09:00",)), editor.run),
         Role("asset", "素材官", "选题一批准就给它的车提前建 / 补素材池,确认本车视频不够才建",
-             Cadence("interval", minutes=30), asset.run),
+             Cadence("interval", minutes=30), asset.run, auto=True),
         Role("producer", "制片", "已批选题到开工时间就建项目;脚本、审片门禁机器检查全过就替你确认,"
              "拦下就停下等你",
              Cadence("interval", minutes=5), producer.run),
@@ -145,13 +148,13 @@ def roles() -> list[Role]:
              "30–45 秒竖版切片,和主片一起审",
              Cadence("interval", minutes=10), repurpose.run),
         Role("publisher", "发布员", "成片审核通过后按排期定时发布,跟踪发布结果",
-             Cadence("interval", minutes=5), publisher.run),
+             Cadence("interval", minutes=5), publisher.run, auto=True),
         Role("analyst", "分析师", "从抖音创作者中心对上发出去的作品,发布后 1h / 24h / 72h / 7d 各抓一次"
              "播放、完播率、2 秒跳出、涨粉",
-             Cadence("interval", minutes=30), analyst.run),
+             Cadence("interval", minutes=30), analyst.run, auto=True),
         Role("compliance", "合规审核官", "发布前给成片出审核单(红项不让发);发布后盯 24 小时播放和审核状态,"
              "疑似限流就暂停该账号自动发布",
-             Cadence("interval", minutes=60), compliance.run),
+             Cadence("interval", minutes=60), compliance.run, auto=True),
         Role("engagement", "运营官", "每 2 小时拉团队作品的新评论,分问题 / 夸 / 杠 / 广告,拟好回复等你批量审核"
              "(批过才发);问题类交给主编当选题;断更几天就提醒补位",
              Cadence("interval", minutes=120), engagement.run),
@@ -172,17 +175,23 @@ def role(name: str) -> Role:
 
 
 def run_role(name: str, trigger: str = "schedule") -> dict[str, str]:
-    """跑一次某个角色并记录。同角色正在跑就直接返回 busy。"""
+    """跑一次某个角色并记录。同角色正在跑就直接返回 busy。
+
+    走到要 Claude 写字的地方抛 `NeedsClaude`:这次记成 waiting,异常原样往上抛(CLI 退出码 3)。"""
     r = role(name)
     run_id = db.start_team_run(name, trigger)
     if run_id is None:
         return {"status": "busy", "summary": f"{r.label}正在跑"}
-    try:
-        from ..llm import ledger
+    from ..llm import ledger
+    from ..llm.handoff import NeedsClaude
 
+    try:
         with ledger.tag(role=name):  # 这次运行里的模型调用都记到这个角色名下
             summary = r.run() or ""
         status = "ok"
+    except NeedsClaude as exc:
+        db.finish_team_run(run_id, "waiting", f"等 Claude 回答 {exc.request.get('id')}")
+        raise
     except Skip as exc:
         # 轮询型角色的「这次没事」不值得占一行动态
         summary = str(exc)
@@ -196,33 +205,6 @@ def run_role(name: str, trigger: str = "schedule") -> dict[str, str]:
     if status == "idle":
         db.prune_idle_runs(name)
     return {"status": status, "summary": summary}
-
-
-#: 手动 / 事件触发的角色运行走持久化任务(见 `app/jobs.py`),在跑后台循环的进程里执行。
-#: 原来是在 Web 请求里起线程:`--role web` 时角色就跑在 Web 进程里了,重启 Web 也会打断它。
-ROLE_JOB = "team.role"
-
-
-def run_role_later(name: str, trigger: str = "manual") -> bool:
-    """排一次角色运行(同角色已在排 / 在跑就不重复排)。返回是否排上了。"""
-    from .. import jobs
-
-    role(name)  # 没有这个角色就在这里抛 KeyError,别排一个永远跑不了的任务
-    return jobs.submit(ROLE_JOB, key=name, payload={"name": name, "trigger": trigger}) is not None
-
-
-def _role_job(payload: dict) -> dict[str, str]:
-    return run_role(str(payload["name"]), str(payload.get("trigger") or "manual"))
-
-
-def _register_jobs() -> None:
-    from .. import jobs
-
-    # run_role 自己吞掉角色异常、记进 team_runs,不重试
-    jobs.register(ROLE_JOB, resource="team", max_attempts=1, lease=300.0)(_role_job)
-
-
-_register_jobs()
 
 
 def paused() -> bool:

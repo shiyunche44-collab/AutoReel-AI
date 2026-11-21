@@ -356,11 +356,11 @@ def generate(
 
 
 # --------------------------------------------------------------------------
-# 账号经验回灌 + 开场多版挑选(只在服务里开:`team.playbook.install`)
+# 账号经验回灌 + 开场多版挑选(只在命令行里开:`app/cli/__main__.py` 调 `team.playbook.install`)
 # --------------------------------------------------------------------------
 #: 打法手册给脚本的一段经验(开场正反例、最近诊断出的问题)。None / 返回空 = 提示词不变
 learned_hint: Callable[[], str] | None = None
-#: 开场写几版再挑。0 / 1 = 不挑(测试、脚本里的默认),服务里设成 `TEAM_HOOK_CANDIDATES`
+#: 开场写几版再挑。0 / 1 = 不挑(测试、脚本里的默认),命令行里设成 `TEAM_HOOK_CANDIDATES`
 hook_candidates: int = 0
 
 LEARNED_BLOCK = """

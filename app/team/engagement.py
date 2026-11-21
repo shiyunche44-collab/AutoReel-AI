@@ -110,7 +110,7 @@ STYLE_RANGE = (0.7, 1.3)
 #: 回复写法结论的维度 / 指标
 STYLE_DIMENSION = "reply_style"
 STYLE_METRICS = {"reply_more": "回复后 24 小时评论增量", "reply_again": "原评论者再留言率"}
-#: 启动时由 `team.playbook.install` 挂上:() → {写法: 权重}。None = 均匀挑
+#: 命令行启动时由 `team.playbook.install` 挂上:() → {写法: 权重}。None = 均匀挑
 style_weights: Callable[[], dict[str, float]] | None = None
 
 SYSTEM = """你是汽车类抖音账号的运营,替作者给观众评论分类并拟回复。回复会以作者名义发出,作者会逐条审核。
@@ -269,8 +269,8 @@ def _browser_failed(exc: Any, now: float, what: str) -> TeamError:
 
 
 def collect(now: float | None = None, fetch: Callable[..., dict[str, Any]] | None = None,
-            llm: Any = None) -> dict[str, int]:
-    """拉一轮新评论并拟好回复。`fetch` 测试用(默认开浏览器)。"""
+            ) -> dict[str, int]:
+    """拉一轮新评论,先按规则分类、套模板回复落库(Claude 改写走 `redraft`)。`fetch` 测试用。"""
     from ..publish.base import PublishError
     from ..publish.platforms import douyin
 
@@ -307,13 +307,9 @@ def collect(now: float | None = None, fetch: Callable[..., dict[str, Any]] | Non
             missed += 1
             continue
         rows = [r for r in (parse_comment(x, pub, weights) for x in raws) if r]
-        fresh = [r for r in rows if not db.get_comment(r["id"])]
-        if fresh:
-            ctx = _reply_context(pub["project_id"])
-            better = llm_drafts(fresh, pub.get("title") or "", ctx, llm)
-            for r in fresh:
-                r.update(better.get(r["id"], {}))
-                if auto and r["kind"] == "praise" and r["reply_source"] == "template":
+        if auto:
+            for r in rows:
+                if r["kind"] == "praise" and r["reply_source"] == "template"                         and not db.get_comment(r["id"]):
                     r["reply_state"] = "approved"  # 你开了感谢自动档
         added += db.add_comments(rows)
     db.set_team_setting(_COUNTS_KEY, {**seen, **counts})
@@ -321,6 +317,27 @@ def collect(now: float | None = None, fetch: Callable[..., dict[str, Any]] | Non
         db.set_team_setting(_COUNTS_VERSION_KEY, COUNTS_VERSION)
     return {"works": len(pubs), "checked": len(got.get("comments") or {}), "added": added,
             "missed": missed}
+
+
+def redraft(llm: Any, limit: int = 40) -> int:
+    """还是规则分类 + 模板回复的草稿,按作品一批交给 Claude 分类 + 改写。返回改了几条。
+
+    从库里取而不是在抓评论时现拟:请求落盘等 Claude 回答后再跑一次,库里同一批草稿
+    生成同一份提示词,回答才能对上。"""
+    rows = [r for r in db.list_comments(states=("draft",), limit=500)
+            if r.get("kind_source") == "rule" and r.get("reply_source") == "template"][:limit]
+    by_pub: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_pub.setdefault(r["publication_id"], []).append(r)
+    n = 0
+    for pub_id, group in sorted(by_pub.items()):
+        pub = db.get_publication(pub_id) or {}
+        ctx = _reply_context(pub.get("project_id") or "")
+        group = sorted(group, key=lambda r: r["id"])
+        for cid, fields in llm_drafts(group, pub.get("title") or "", ctx, llm).items():
+            db.update_comment(cid, **fields)
+            n += 1
+    return n
 
 
 # --------------------------------------------------------------------------
@@ -646,7 +663,7 @@ def run() -> str:
     if blocked:
         raise Skip("抖音登录失效,等你去分发台重新扫码" + (";" + idle if idle else ""))
     try:
-        got = collect(now, llm=team.text_llm())
+        got = collect(now)
         if got["added"]:
             parts.append(f"{got['checked']} 条作品有新评论,新增 {got['added']} 条评论")
         if got.get("missed"):
@@ -656,6 +673,9 @@ def run() -> str:
     except Skip:
         if not parts:
             raise
+    better = redraft(team.text_llm())  # 要 Claude 写字:停下等回答(CLI 退出码 3)
+    if better:
+        parts.append(f"改写 {better} 条回复草稿")
     if not parts:
         raise Skip("没有新评论")
     return ",".join(parts)
