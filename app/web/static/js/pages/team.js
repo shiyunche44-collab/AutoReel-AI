@@ -377,13 +377,6 @@ function planRow(item) {
   const link = item.project_id
     ? h('a', { class: 'btn btn-sm btn-ghost', href: `/project/${item.project_id}` }, icon('external', 'i-sm'), '项目')
     : null;
-  const held = item.status === 'producing' && item.hold;
-  const retry = held
-    ? h('button', {
-      class: 'btn btn-sm btn-ghost', type: 'button', title: '在项目页改好后点这里,制片下一轮重新过闸',
-      onclick: (e) => withLoading(e.currentTarget, () => call(`选题 ${item.id} 改好了,清掉门禁拦截`, `plan retry-gate ${item.id}`)),
-    }, icon('refresh', 'i-sm'), '重试')
-    : null;
   const redo = item.status === 'failed'
     ? h('button', {
       class: 'btn btn-sm btn-ghost', type: 'button', title: '按失败原因重开一条(有返工上限)',
@@ -399,9 +392,8 @@ function planRow(item) {
         h('span', { class: 'subtle small' }, item.angle || '')),
       h('span', { class: 'subtle small' }, tail || `${themeLabel(item.theme)} · ${aspectLabel(item.aspect)} ${item.duration}s`),
       item.note ? h('span', { class: 'subtle small', title: item.note }, icon('info', 'i-sm')) : null,
-      held ? badge('等你处理', 'warning') : badge(item.status_label, STATUS_TONE[item.status]),
-      retry, redo, link),
-    held ? h('div', { class: 'plan-hold small' }, item.hold) : null);
+      badge(item.status_label, STATUS_TONE[item.status]),
+      redo, link));
 }
 
 function roleRow(r) {

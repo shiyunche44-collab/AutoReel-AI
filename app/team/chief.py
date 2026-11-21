@@ -186,16 +186,13 @@ def snapshot(category: str | None = None) -> dict[str, Any]:
     """现在的态势:各状态选题数、等主人处理的几类事。纯读。"""
     category = category or config.TEAM_CATEGORY
     items = db.list_plan_items(category, statuses=OPEN, limit=300)
-    held = [i for i in items if i["status"] == "producing" and i.get("hold")]
     counts = {s: sum(1 for i in items if i["status"] == s) for s in OPEN}
     drafts = db.list_comments(states=("draft",), limit=500)
     from . import compliance
 
     return {
         "counts": counts,
-        "producing": counts["producing"] - len(held),
-        "held": [{"id": i["id"], "subject": i.get("subject") or "", "hold": str(i.get("hold") or "")[:120]}
-                 for i in held],
+        "producing": counts["producing"],
         "comments": len(drafts),
         "paused_accounts": [{"name": a["name"], "reason": a["reason"]} for a in compliance.health()],
         # 仲裁:眼下拦着的事 + 近 24 小时挪过什么
@@ -212,8 +209,6 @@ def todo_lines(snap: dict[str, Any]) -> list[str]:
         lines.append(f"{c['proposed']} 条选题等你批")
     if c["review"]:
         lines.append(f"{c['review']} 条成片等你审")
-    for h in snap["held"]:
-        lines.append(f"《{h['subject']}》被门禁拦下:{h['hold']}")
     if snap["comments"]:
         lines.append(f"{snap['comments']} 条评论回复等你批")
     for a in snap["paused_accounts"]:

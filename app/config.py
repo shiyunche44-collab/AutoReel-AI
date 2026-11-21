@@ -530,13 +530,9 @@ TEAM_GOAL_SINCE = os.getenv("TEAM_GOAL_SINCE", "").strip()
 TEAM_COOLDOWN_DAYS = int(os.getenv("TEAM_COOLDOWN_DAYS", "14"))
 #: 选题闸自动放行:主编排出的圈内合格选题、快反素材够的选题自动标为 approved
 TEAM_AUTO_APPROVE_TOPICS = os.getenv("TEAM_AUTO_APPROVE_TOPICS", "0") in ("1", "true", "True")
-#: 制片自动过门禁 A / B(只在机器检查零拦截时放行;拦下就停下等人)
-TEAM_AUTO_GATES = os.getenv("TEAM_AUTO_GATES", "1") not in ("0", "false", "False")
-#: 失败接力:项目失败 / 门禁连续被拦的选题自动重开一条(受返工上限约束),
+#: 失败接力:项目失败的选题自动重开一条(受返工上限约束),
 #: 发布因网络失败的自动重排一次。关掉 = 全部停下等人。
 TEAM_AUTO_RELAY = os.getenv("TEAM_AUTO_RELAY", "1") not in ("0", "false", "False")
-#: 门禁被拦后隔多少分钟自动再试一次;第二次还被拦就记失败、按原因重开
-TEAM_HOLD_RETRY_MINUTES = float(os.getenv("TEAM_HOLD_RETRY_MINUTES", "10"))
 #: 成片机审(`pipeline/cut_review`):成片出来先让视觉模型看一遍,不过自动打回重做。
 #: 关掉 = 成片直接进待审(老行为)。
 TEAM_MACHINE_REVIEW = os.getenv("TEAM_MACHINE_REVIEW", "1") not in ("0", "false", "False")
@@ -679,6 +675,8 @@ RETIRED_ENV_KEYS: dict[str, str] = {
     "DEEPSEEK_MODEL": "DeepSeek 通道已删",
     "PREP_CONCURRENCY": "项目调度器已删",
     "EDIT_V2_RERANK": "剪辑取材由 Claude 看图钉选",
+    "TEAM_AUTO_GATES": "门禁只由用户在对话里放行",
+    "TEAM_HOLD_RETRY_MINUTES": "门禁只由用户在对话里放行",
 }
 
 

@@ -183,9 +183,9 @@ def test_producer_run_respects_cap(fresh_db, monkeypatch):
     assert started == ["pl_0"]
 
 
-def test_render_busy_blocks_gate_and_asset(fresh_db, monkeypatch):
+def test_render_busy_blocks_asset(fresh_db, monkeypatch):
     from app import config
-    from app.team import Skip, asset, chief, producer
+    from app.team import Skip, asset, chief
 
     monkeypatch.setattr(config, "PIPELINE_CONCURRENCY", 1)
     assert chief.render_busy() is False
@@ -199,12 +199,6 @@ def test_render_busy_blocks_gate_and_asset(fresh_db, monkeypatch):
     with fresh_db.connect() as conn:
         conn.execute("UPDATE projects SET updated_at = ? WHERE id = 'p_r'", (time.time() - 5 * 3600,))
     assert chief.render_busy() is False
-
-    _project(fresh_db, "p_g")
-    _item(fresh_db, status="producing", project_id="p_g")
-    _project(fresh_db, "p_r2", state="COMPOSING")
-    monkeypatch.setattr(producer, "_gate_async", lambda *a, **k: pytest.fail("不该放闸"))
-    assert producer.sync(background=False) == 0
 
 
 def test_publish_conflict_shifts_but_not_rapid(fresh_db):

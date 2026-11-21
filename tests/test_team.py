@@ -336,29 +336,15 @@ def _gates(monkeypatch, fail=None):
     return calls
 
 
-def test_auto_gate_skips_claude_driven_projects(fresh_db, monkeypatch):
-    """Claude 项目的门禁由会话自审后交用户放行,制片人不替人过闸。"""
+def test_sync_leaves_gates_to_the_user(fresh_db, monkeypatch):
+    """停在门禁的项目由 Claude 会话自审、用户放行,制片 sync 不碰门禁。"""
     from app.team import producer
 
     _project(fresh_db)
-    fresh_db.update_project("p_x", driver="claude")
     _item(fresh_db, status="producing", project_id="p_x")
     calls = _gates(monkeypatch)
-    producer.sync(background=False)
-    producer.pass_gate(fresh_db.get_plan_item("pl_1"), "GATE_A")
-    assert calls == [] and not fresh_db.get_plan_item("pl_1")["hold"]
-
-
-def test_auto_gates_switch(fresh_db, monkeypatch):
-    from app import config
-    from app.team import producer
-
-    monkeypatch.setattr(config, "TEAM_AUTO_GATES", False)
-    _project(fresh_db)
-    _item(fresh_db, status="producing", project_id="p_x")
-    calls = _gates(monkeypatch)
-    producer.sync(background=False)
-    assert calls == []
+    assert producer.sync(background=False) == 0
+    assert calls == [] and fresh_db.get_plan_item("pl_1")["status"] == "producing"
 
 
 # --------------------------------------------------------------------------
@@ -619,13 +605,3 @@ def test_monitor_pauses_once_and_resume_sticks(fresh_db):
     assert not fresh_db.get_account_health("acc1")["paused"]
     with pytest.raises(Skip):
         compliance.run()
-
-
-def test_producer_never_passes_gates(fresh_db, monkeypatch):
-    """门禁只在用户在 Claude Code 对话里同意后才过,团队不替人放行。"""
-    from app.pipeline import orchestrator
-    from app.team import producer
-
-    monkeypatch.setattr(orchestrator, "confirm_gate",
-                        lambda *a, **k: pytest.fail("producer 不该替人过门禁"))
-    producer.pass_gate({"id": "i_1", "project_id": "p_any"}, "GATE_A")

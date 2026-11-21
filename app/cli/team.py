@@ -68,7 +68,7 @@ def status(args: argparse.Namespace) -> dict[str, Any]:
 
     data = views.overview()
     out: dict[str, Any] = {k: data.get(k) for k in ("category", "enabled", "paused", "pending",
-                                                     "reviews", "held", "health", "tuning")}
+                                                     "reviews", "health", "tuning")}
     chief = data.get("chief") or {}
     brief = chief.get("brief") or {}
     out["brief"] = {"text": brief.get("text"), "todo": brief.get("todo"),
@@ -231,15 +231,6 @@ def plan_redo(args: argparse.Namespace) -> dict[str, Any]:
     from ..team import publisher
 
     return _plan(publisher.redo, args.item, args.note)
-
-
-def plan_retry_gate(args: argparse.Namespace) -> dict[str, Any]:
-    from ..team import plan as team_plan
-    from ..team import producer
-
-    if not db.get_plan_item(args.item):
-        raise OpsRejected("选题不存在")
-    return team_plan.view(producer.retry_gate(args.item))
 
 
 def plan_refine(args: argparse.Namespace) -> dict[str, Any]:
@@ -486,7 +477,6 @@ def register(parent: Any, add: Callable[..., argparse.ArgumentParser]) -> None:
     rd = add("redo", plan_redo, "失败 / 驳回 / 过期的题按原因重开", ps)
     rd.add_argument("item")
     rd.add_argument("--note", default="")
-    add("retry-gate", plan_retry_gate, "门禁被拦、改好后清掉拦截", ps).add_argument("item")
     rf = add("refine", plan_refine, "精修:open / apply / status", ps)
     rf.add_argument("action", choices=("open", "apply", "status"))
     rf.add_argument("item")

@@ -90,7 +90,6 @@ def overview(category: str | None = None) -> dict[str, Any]:
         "plan": items,
         "pending": sum(1 for i in items if i["status"] == "proposed"),
         "reviews": sum(1 for i in items if i["status"] == "review"),
-        "held": sum(1 for i in items if i["status"] == "producing" and i.get("hold")),
         "accounts": publisher.accounts(),
         "refine": config.OPENFILM_ENABLED,
         "health": compliance.health(),
@@ -123,7 +122,7 @@ def overview(category: str | None = None) -> dict[str, Any]:
         "settings": {
             "daily_slots": config.TEAM_DAILY_SLOTS, "plan_days": config.TEAM_PLAN_DAYS,
             "slot_times": list(config.TEAM_SLOT_TIMES), "lead_hours": config.TEAM_LEAD_HOURS,
-            "cooldown_days": config.TEAM_COOLDOWN_DAYS, "auto_gates": config.TEAM_AUTO_GATES,
+            "cooldown_days": config.TEAM_COOLDOWN_DAYS,
             "auto_approve_topics": config.TEAM_AUTO_APPROVE_TOPICS,
         },
     }

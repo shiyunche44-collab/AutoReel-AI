@@ -7,8 +7,8 @@
 **运行记录走 `team_runs` 表**,页面上的「团队动态」就是它。同一角色同一时刻
 只跑一份(`db.start_team_run` 在库里抢占),两个服务连同一个库也不会重复跑。
 
-**人只把两道闸**:选题单和成片发布前(发布员 + 合规审核单)。中间的脚本 / 审片门禁由
-制片替人过,机器检查拦下了才停下等人。
+**人拍板的地方**:选题单、门禁 A / B(Claude 会话自审后交用户在对话里放行)、
+成片发布前(发布员 + 合规审核单)。
 """
 from __future__ import annotations
 
@@ -141,8 +141,8 @@ def roles() -> list[Role]:
              Cadence("daily", ("09:00",)), editor.run),
         Role("asset", "素材官", "选题一批准就给它的车提前建 / 补素材池,确认本车视频不够才建",
              Cadence("interval", minutes=30), asset.run, auto=True),
-        Role("producer", "制片", "已批选题到开工时间就建项目;脚本、审片门禁机器检查全过就替你确认,"
-             "拦下就停下等你",
+        Role("producer", "制片", "已批选题到开工时间就建项目,之后由 Claude 会话推进;"
+             "不替你过门禁",
              Cadence("interval", minutes=5), producer.run),
         Role("repurpose", "分发官", "成片进了成片闸就顺带出小红书图文笔记(封面 + 数据卡 + 正文)和 1–2 条"
              "30–45 秒竖版切片,和主片一起审",

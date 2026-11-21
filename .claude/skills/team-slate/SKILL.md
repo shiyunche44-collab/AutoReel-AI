@@ -16,7 +16,7 @@ python -m app.cli team run producer                   # 到开工时间的已批
 python -m app.cli team plan list --status review      # 成片待审
 python -m app.cli team plan publish <id> --account <acc_id> [--title ...] [--at "YYYY-MM-DD HH:MM"]
 python -m app.cli team plan reject-cut <id> --note "理由" [--redo] [--bad 12-18]
-python -m app.cli team plan redo <id> | retry-gate <id> | refine open|apply|status <id>
+python -m app.cli team plan redo <id> | refine open|apply|status <id>
 python -m app.cli ops accounts                        # 发布账号 id
 ```
 
@@ -31,7 +31,7 @@ python -m app.cli ops accounts                        # 发布账号 id
 
 - **只在用户在对话里点头后**才 `plan approve`、`plan reject` 或 `plan patch`。驳回时把用户的理由写进 `--note`，复盘官会把它归纳成偏好。
 - 批过的选题到了开工时间，用 `team run producer` 建项目。用户想马上做，就用 `plan start`。建好的项目由 `make-video` 推进，门禁照旧要用户同意。
-- producer 不会替人过门禁。被拦住的项目改好后，用 `plan retry-gate` 清掉拦截。
+- producer 只建项目，不会替人过门禁；项目由 make-video 推进，门禁等用户在对话里同意。
 
 ## 成片闸（终审）
 

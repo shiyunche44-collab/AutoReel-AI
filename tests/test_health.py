@@ -109,18 +109,6 @@ def test_render_and_cost(fresh_db):
     assert health.costs(ev, NOW - 7 * DAY) == {"done": 1, "per_video": 0.5, "total": 0.5, "budget": 40.0}
 
 
-def test_hold_records_a_gate_event(fresh_db):
-    from app.team import producer
-
-    _project(fresh_db, "p1")
-    fresh_db.create_plan_item({"id": "it1", "category": "auto_long", "slot_at": NOW, "subject": "x",
-                               "project_id": "p1"})
-    producer._hold("it1", "GATE_A", "第 3 拍没渲染成功")
-    ev = [e for e in fresh_db.get_events("p1") if e["dst"] == "team"]
-    assert ev and ev[0]["src"] == "GATE_A" and ev[0]["reason"] == "拦下:第 3 拍没渲染成功"
-    assert fresh_db.get_plan_item("it1")["hold"] == "第 3 拍没渲染成功"
-
-
 # --------------------------------------------------------------------------
 # 调
 # --------------------------------------------------------------------------
