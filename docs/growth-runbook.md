@@ -15,16 +15,16 @@
 和其他定时任务分工(别越界):
 - `autoreel-team-loop`(每日终审,12:30 / 17:30 各一轮):批选题、终审成片、打回、发布 —— 增长官**不做**这些。
 - `douyin-daily-engage`(11:30/19:30):回自己作品的评论 —— 增长官**不回评论**。
-- `douyin-1000-weekly`(周一 10:40):写粉丝周进度、更新「搜索词表」并把搜索词提交给服务(`POST /api/team/search-terms`,主编排题会读)—— 增长官**不重复写周进度,不改搜索词表**。
+- `douyin-1000-weekly`(周一 10:40):写粉丝周进度、更新「搜索词表」并把搜索词提交给服务(`python -m app.cli team terms <文件>`,主编排题会读)—— 增长官**不重复写周进度,不改搜索词表**。
 - 拉起服务:由开机自启的看门狗负责(`scripts/install_autostart.ps1`),`autoreel-morning-kickoff` 2026-11-13 起停用 —— 增长官**不自己拉服务**,不通就记一行后结束。
 - 增长官 2026-11-13 起只在**周三、周六**运行,下文的"每天"按"每次运行"理解,周复盘在周三做。
 - `douyin-peer-browse`:2026-11-12 起停用(同行点赞带不来搜索流量)。
 
 ## 安全边界(硬规则)
 
-- 只调用 `http://127.0.0.1:8848` 上的:
-  - `GET /api/team/growth`、`GET /api/team`、`GET /api/team/preferences`、`GET /api/team/benchmark/report`
-  - `POST /api/team/preferences`、`PATCH /api/team/preferences/{id}`、`DELETE /api/team/preferences/{id}`
+- 只用这些命令(2026-11-21 起 Web 是只读看板,写操作都在命令行;命令直接读写库,不经 8848):
+  - 读:`python -m app.cli team growth --days 14`、`team status`、`team prefs list`、`team report`、`team bench report`、`team playbook`
+  - 写:`team prefs add "<文本>"`、`team prefs update <id> --text "<文本>"`、`team prefs update <id> --status off`、`team prefs remove <id>`
     —— **只能动文本以「[增长官]」开头的条目**。
 - 先 `curl --noproxy '*' -s -o /dev/null -w "%{http_code}" http://127.0.0.1:8848/`。不是 200 等 60 秒再试一次,仍不通就在日志写一行"服务不通(看门狗 5 分钟内会重启)"后**结束**。
   不运行 `scripts/serve.ps1`、不手动 `python run.py`、不杀端口、不换端口。
@@ -34,14 +34,14 @@
 
 ## 命令写法(避免权限确认)
 
-每条 Bash 命令只含一个 curl。读 JSON:`curl --noproxy '*' -s <url> -o <scratchpad>/growth.json`,再用 Read 读。
-含中文的请求体先用 Write 写成 UTF-8 JSON 文件,再 `curl --noproxy '*' -s -X POST -H "Content-Type: application/json" --data-binary @文件 <url>`。
+每条 Bash 命令只含一个 `python -m app.cli ...` 调用(或探活用的一个 curl),先 `cd /f/code/aimovice`。
+输出长的先重定向到 `<scratchpad>/growth.json` 再用 Read 读。中文直接写在命令参数里(双引号包起来)就行。
 
 ## 每天做什么
 
 1. **探活**(见上)。
-2. **读数据**:`/api/team/growth?days=14`(粉丝曲线、每条主片漏斗、账号状态)、`/api/team/preferences`。
-   周一另读 `/api/team`(复盘官周日 20:00 的周报、打法手册)和 `/api/team/benchmark/report`。
+2. **读数据**:`team growth --days 14`(粉丝曲线、每条主片漏斗、账号状态)、`team prefs list`。
+   周一另读 `team report`(复盘官周日的周报)、`team playbook`(打法手册)和 `team bench report`。
    返回里的 `goals` 是固定打法后的两周目标:中位播放 ≥ 300、2 秒跳出 < 30%、5 秒完播 > 45%
    (只算发布满 24 小时的主片;`.env` 的 `TEAM_GOAL_SINCE` 是起算日)。
    **`goals.hold` 为 true(没发满 10 条)时不新增、不改写偏好**,只记录 `goals.verdict`;
@@ -92,7 +92,7 @@
 `auto_long.yaml` 的 `vocab.mechanism_topics` 种子里按顺序排的(同车型 14 天冷却、同一类部件不连排第三期、
 评论区点过的车优先),不问 LLM、不看热度榜。
 
-- 目标看 `/api/team/growth` 返回的 `goals_by_theme.mechanism`,不看 `goals`(`goals` 已不含这类片):
+- 目标看 `team growth` 返回的 `goals_by_theme.mechanism`,不看 `goals`(`goals` 已不含这类片):
   只算发布满 72 小时的,发满 8 条才下结论;播放中位 ≥ 500、5 秒完播 > 50%、条均涨粉 ≥ 3。
   第四条通过线「推荐页流量占比中位 ≥ 30%」接口里没有(服务不抓流量来源),看周一周报里的两线对照表。
 - `goals_by_theme.mechanism.hold` 为 true 时只记录 `verdict`,**不为这条线新增或改写偏好**。

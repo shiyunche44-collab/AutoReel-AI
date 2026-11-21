@@ -119,6 +119,11 @@ def test_comments_and_prefs_and_terms(fresh_db, capsys, tmp_path):
                  encoding="utf-8")
     code, out = _cli(capsys, "team", "terms", str(f))
     assert code == 0 and out["taken"] == 1
+    f.write_text(json.dumps({"terms": [{"term": "元UP落地价", "views": 80}]}, ensure_ascii=False),
+                 encoding="utf-8")
+    code, out = _cli(capsys, "team", "terms", str(f))
+    assert code == 0 and out["taken"] == 1
+    assert _cli(capsys, "team", "report") == (0, None)
 
 
 def test_playbook_prints_text(fresh_db, capsys):

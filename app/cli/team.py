@@ -76,6 +76,7 @@ def status(args: argparse.Namespace) -> dict[str, Any]:
     out["escalations"] = chief.get("escalations")
     out["roles"] = [{"name": r["name"], "label": r["label"], "cadence": r["cadence"],
                      "last": (r.get("last") or {}).get("summary"),
+                     "last_at": (r.get("last") or {}).get("started_at"),
                      "last_status": (r.get("last") or {}).get("status")} for r in data["roles"]]
     out["plan"] = [{k: i.get(k) for k in ("id", "status", "subject", "angle", "theme", "aspect",
                                           "duration", "slot_at", "project_id", "note")}
@@ -369,14 +370,16 @@ def events_dismiss(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def terms(args: argparse.Namespace) -> dict[str, Any]:
-    """不给文件:列观众搜索词;给文件:记一批 [{"term", "views", "title"}]。"""
+    """不给文件:列观众搜索词;给文件:记一批 [{"term", "views", "title"}](或包在 {"terms": ...} 里)。"""
     from ..team import search_terms
 
     if not args.file:
         return {"top": search_terms.top(50)}
     rows = json.loads(_read(args.file))
+    if isinstance(rows, dict):
+        rows = rows.get("terms")
     if not isinstance(rows, list):
-        raise OpsRejected("要一个 JSON 数组")
+        raise OpsRejected('要一个 JSON 数组,或 {"terms": [...]}')
     return {"taken": search_terms.record(rows), "top": search_terms.top()}
 
 
@@ -384,6 +387,11 @@ def growth(args: argparse.Namespace) -> dict[str, Any]:
     from ..team import growth as growth_mod
 
     return growth_mod.summary(days=max(1, min(args.days, 90)), since=args.since or None)
+
+
+def report(args: argparse.Namespace) -> Any:
+    """复盘官最近一份周报(没有 → null)。"""
+    return db.latest_report()
 
 
 def account_resume(args: argparse.Namespace) -> dict[str, Any]:
@@ -525,6 +533,7 @@ def register(parent: Any, add: Callable[..., argparse.ArgumentParser]) -> None:
     gr = add("growth", growth, "涨粉看板", parent)
     gr.add_argument("--days", type=int, default=14)
     gr.add_argument("--since", default="")
+    add("report", report, "复盘官最近一份周报", parent)
     add("account-resume", account_resume, "恢复被合规暂停的账号", parent).add_argument("account_id")
     lr = add("learning", learning, "停用 / 恢复打法手册里的一条结论", parent)
     lr.add_argument("learning_id")
