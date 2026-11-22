@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from pathlib import Path
 
 from app import hang_watch, logging_setup
 
@@ -67,3 +68,24 @@ def test_hang_dump_writes_all_thread_stacks(tmp_path):
     assert path.name.startswith("hang-")
     assert "stalled for 75s" in text
     assert "test_hang_dump_writes_all_thread_stacks" in text
+
+
+def test_worker_logs_to_its_own_file(monkeypatch, tmp_path):
+    # web 和 worker 共用一个轮转文件时,Windows 上午夜改名会撞 WinError 32
+    assert logging_setup.log_filename() == logging_setup.LOG_FILENAME
+    assert logging_setup.log_filename("worker") == "AutoReel-AI.worker.log"
+    monkeypatch.setattr(logging_setup, "_configured", False)
+    monkeypatch.setattr(logging_setup, "log_dir", lambda: tmp_path)
+    root = logging.getLogger()
+    saved = list(root.handlers)
+    try:
+        logging_setup.setup(role="worker")
+        files = [Path(h.baseFilename).name for h in root.handlers
+                 if isinstance(h, logging.FileHandler)]
+        assert files == ["AutoReel-AI.worker.log"]
+    finally:
+        for h in list(root.handlers):
+            root.removeHandler(h)
+            h.close()
+        for h in saved:
+            root.addHandler(h)

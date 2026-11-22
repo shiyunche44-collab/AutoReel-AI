@@ -8,6 +8,8 @@ stdout 重定向到 `data/logs/server-*.log`,排障时只能靠猜"这会儿到�
 这里给出统一入口:
 - **控制台**:带级别与时间,给人实时看;
 - **data/logs/AutoReel-AI.log**:按天轮转(留 14 天),给事后追溯看。
+  worker 进程写 `AutoReel-AI.worker.log`:两个进程共用一个文件时,Windows 上
+  午夜轮转改名撞上对方占着的句柄(WinError 32),之后每条日志都写失败。
 
 只用标准库,不引依赖。
 """
@@ -38,8 +40,18 @@ def log_dir() -> Path:
     return config.DATA_DIR / "logs"
 
 
-def setup(level: int | str = logging.INFO) -> None:
+def log_filename(role: str = "") -> str:
+    """该进程的日志文件名。每个进程一个文件,轮转才不会互相卡住。"""
+    if not role:
+        return LOG_FILENAME
+    stem, dot, ext = LOG_FILENAME.rpartition(".")
+    return f"{stem}.{role}{dot}{ext}"
+
+
+def setup(level: int | str = logging.INFO, *, role: str = "") -> None:
     """配置根 logger。幂等:重复调用只生效一次。
+
+    `role` 给后台 worker 这类与 Web 同时跑的进程用,日志落到各自的文件。
 
     文件 handler 打不开时(磁盘满、目录只读)**不能因此让服务起不来** ——
     日志是辅助,不是前提。控制台那份一定会装上。
@@ -70,7 +82,7 @@ def setup(level: int | str = logging.INFO) -> None:
         config.ensure_dirs()
         log_dir().mkdir(parents=True, exist_ok=True)
         file_handler = logging.handlers.TimedRotatingFileHandler(
-            log_dir() / LOG_FILENAME,
+            log_dir() / log_filename(role),
             when="midnight",
             backupCount=LOG_BACKUP_DAYS,
             encoding="utf-8",

@@ -64,7 +64,7 @@ def _install_signals(loop: asyncio.AbstractEventLoop, stop: asyncio.Event) -> No
 def main() -> int:
     config.ensure_dirs()
     db.init_db()
-    logging_setup.setup()
+    logging_setup.setup(role="worker")
 
     async def _main() -> int:
         stop = asyncio.Event()
