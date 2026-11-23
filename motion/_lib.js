@@ -65,7 +65,8 @@
   /** 每帧回调:用属性 setter 驱动,任意顺序 seek 都会触发 */
   HF.drive = function (tl, fn, at, dur) {
     const d = { _t: 0 };
-    Object.defineProperty(d, "t", { get() { return this._t; }, set(v) { this._t = v; fn(v); } });
+    // run_t0: continuing a multi-beat run of the same mech scene -> keep loops going (HF.mech sets it)
+    Object.defineProperty(d, "t", { get() { return this._t; }, set(v) { this._t = v; fn(v + (HF.runT0 || 0)); } });
     tl.fromTo(d, { t: 0 }, { t: dur, duration: dur, ease: "none" }, at);
   };
 
@@ -784,9 +785,20 @@
    * 这一版式不做退场:连着几拍讲同一个机构时是硬切,不闪黑。
    * 返回 { box, frame, svg, panel }。
    */
+  /**
+   * Camera move [from, to] for this beat. In a multi-beat run of the same mech scene
+   * (run_t0 / run_total in data) the move spans the whole run, so beats join without a jump.
+   */
+  HF.span = function (a, b) {
+    const total = D.run_total || HF.seconds, t0 = D.run_t0 || 0;
+    const at = (x) => a + (b - a) * Math.max(0, Math.min(1, x / total));
+    return [at(t0), at(t0 + HF.seconds)];
+  };
+
   HF.mech = function (tl, opt) {
     const W = D.words || {};
     const S = HF.seconds;
+    HF.runT0 = D.run_t0 || 0;
     const P = HF.portrait;
     // 竖屏:画框下面是文字区。这一拍没有标题 / 标注 / 数字时文字区是空的 ——
     // 画框往下挪到中间;模版说自己能铺高(opt.tall,剖视图)就把画框拉高,别留半屏空底
@@ -810,8 +822,13 @@
     if (D.title) { ttl = HF.el("div", "mx-ttl", D.title); panel.appendChild(ttl); }
     const cols = HF.el("div", "mx-cols"); panel.appendChild(cols);
     const list = HF.el("div", "mx-marks"); cols.appendChild(list);
-    tl.fromTo(frame, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out" }, 0);
-    tl.fromTo([kick, ttl].filter(Boolean), { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out", stagger: 0.08 }, 0.1);
+    // cont = same scene as the beat before: no re-entry, the picture just carries on
+    if (!D.cont) {
+      tl.fromTo(frame, { opacity: 0 }, { opacity: 1, duration: 0.3, ease: "power1.out" }, 0);
+      tl.fromTo([kick, ttl].filter(Boolean), { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.35, ease: "power2.out", stagger: 0.08 }, 0.1);
+    } else if (ttl) {
+      tl.fromTo(ttl, { opacity: 0 }, { opacity: 1, duration: 0.25, ease: "power1.out" }, 0);
+    }
 
     // 标注:说到哪条亮哪条,前面的退成次要
     const marks = (Array.isArray(D.marks) ? D.marks : []).slice(0, 3);

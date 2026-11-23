@@ -21,7 +21,7 @@
       img.src = D.image.src;
       img.style.transformOrigin = cam[0] + "% " + cam[1] + "%";
       frame.insertBefore(img, frame.firstChild);
-      tl.fromTo(img, { scale: cam[2] }, { scale: cam[3], duration: S, ease: "none" }, 0);
+      tl.fromTo(img, { scale: HF.span(cam[2], cam[3])[0] }, { scale: HF.span(cam[2], cam[3])[1], duration: S, ease: "none" }, 0);
     }
     const shade = HF.el("div", "cut-shade");
     const scan = HF.el("div", "cut-scan");

@@ -27,7 +27,7 @@
     const pcam = PCAMS[(D.variant || 0) % PCAMS.length];
     if (pcam) {
       stage.style.transformOrigin = pcam[0] + "px " + pcam[1] + "px";
-      tl.fromTo(stage, { scale: pcam[2] }, { scale: pcam[3], duration: S, ease: "none" }, 0);
+      tl.fromTo(stage, { scale: HF.span(pcam[2], pcam[3])[0] }, { scale: HF.span(pcam[2], pcam[3])[1], duration: S, ease: "none" }, 0);
     }
     const HOT = "rgb(255, 150, 80)", COOL = HF.c("acc2"), ACC = HF.c("acc");
     const cx = turbo ? 300 : 420;

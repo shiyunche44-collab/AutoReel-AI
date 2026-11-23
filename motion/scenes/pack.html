@@ -22,7 +22,7 @@
     const cam = CAMS[(D.variant || 0) % CAMS.length];
     if (cam) {
       stage.style.transformOrigin = cam[0] + "px " + cam[1] + "px";
-      tl.fromTo(stage, { scale: cam[2] }, { scale: cam[3], duration: S, ease: "none" }, 0);
+      tl.fromTo(stage, { scale: HF.span(cam[2], cam[3])[0] }, { scale: HF.span(cam[2], cam[3])[1], duration: S, ease: "none" }, 0);
     }
     const ACC = HF.c("acc"), COOL = HF.c("acc2"), HOT = "rgb(255, 150, 80)", ELEC = HF.c("hi");
     const BOX = { x: 190, y: 196, w: 620, h: 320 }, N = 12;

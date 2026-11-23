@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 from ... import db, degrade
 from ...models import ShotSpec
@@ -341,9 +342,11 @@ def portrait_concept_style(scene: str, style: str | None,
 
 
 def render_mech(spec: ShotSpec, subject: str, seconds: float, size: tuple[int, int],
-                work: Path, ranges: dict[str, str] | None = None) -> Path:
+                work: Path, ranges: dict[str, str] | None = None,
+                run: dict[str, Any] | None = None) -> Path:
     """渲染一拍机构画面(mech)。用场景专用模版,不跟项目的概念动画风格走 ——
-    通用模版只会排参数行,画不了机构。剖视图(cutaway)要先有图,见 `mechanism_art`。"""
+    通用模版只会排参数行,画不了机构。剖视图(cutaway)要先有图,见 `mechanism_art`。
+    `run` = `mech.run_of` 的结果:连着几拍同一模版时,按串内时间接着画,不每拍重新入场。"""
     ov = spec.overlay or {}
     scene = str(ov.get("scene") or "")
     if scene not in motion.available_scenes():
@@ -352,6 +355,9 @@ def render_mech(spec: ShotSpec, subject: str, seconds: float, size: tuple[int, i
         raise motion.MotionError(f"机构模版 {scene} 还没有竖屏版")
     data = mech.scene_data(ov, subject, spec.idx)
     data["kicker"] = motion.KICKERS.get(scene, "")
+    if run:
+        data.update({"run_t0": run["t0"], "run_total": run["total"], "cont": bool(run["cont"]),
+                     "variant": int(run["variant"])})
     assets: dict[str, Path] = {}
     if scene == "cutaway":
         part = str(ov.get("part") or "")
@@ -398,7 +404,8 @@ def render_beat(spec: ShotSpec, *, subject: str, size: tuple[int, int], out_dir:
                 ranges: dict[str, str] | None = None,
                 role: str = "body",
                 ledger: Sequence[tuple[str, str]] | None = None,
-                project_id: str | None = None) -> tuple[Path, list[dict]]:
+                project_id: str | None = None,
+                mech_run: dict[str, Any] | None = None) -> tuple[Path, list[dict]]:
     """渲染一拍,返回 (成品路径, 用到的背景片段)。
 
     `recent` 是全片共享的最近用过的片段(相邻多样性,见 `library.fill`);
@@ -477,7 +484,7 @@ def render_beat(spec: ShotSpec, *, subject: str, size: tuple[int, int], out_dir:
                                 seconds=seconds, background=card_bg, size=size)
     elif spec.layout == "mech" and spec.overlay:
         try:
-            base = render_mech(spec, subject, seconds, size, work, ranges)
+            base = render_mech(spec, subject, seconds, size, work, ranges, run=mech_run)
         except (motion.MotionError, mechanism_art.MechArtError) as exc:
             # 机构画面做不出来(生图失败 / 模版没有竖屏版 / 渲染失败):退回实拍底,
             # 有核对过的行就照面板画。要留痕 —— 这个片型的看点就是机构画面

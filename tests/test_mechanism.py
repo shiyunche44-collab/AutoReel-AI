@@ -438,3 +438,21 @@ def test_summary_keeps_mechanism_out_of_the_search_goals(plan_db, monkeypatch):
     assert out["goals"]["works"] == 3
     assert out["goals_by_theme"]["mechanism"]["works"] == 2
     assert out["goals_by_theme"]["mechanism"]["min_works"] == 8
+
+
+def _run_specs(layout_scene_dur):
+    return [ShotSpec(idx=i, section="部件一", chapter="电混系统", visual_zh="x", layout=lay,
+                     overlay={"kind": "mech", "scene": sc} if sc else None, duration=d)
+            for i, (lay, sc, d) in enumerate(layout_scene_dur)]
+
+
+def test_run_of_chains_consecutive_beats_of_the_same_scene():
+    specs = _run_specs([("broll", "", 2.0), ("mech", "powerflow", 3.0), ("mech", "powerflow", 2.0),
+                        ("mech", "powerflow", 1.5), ("mech", "pack", 2.0), ("broll", "", 1.0),
+                        ("mech", "pack", 2.0)])
+    assert mech.run_of(specs, 0) is None
+    assert mech.run_of(specs, 1) == {"t0": 0.0, "total": 6.5, "cont": False, "variant": 1}
+    assert mech.run_of(specs, 3) == {"t0": 5.0, "total": 6.5, "cont": True, "variant": 1}
+    # 换了模版、或中间隔着实拍:各自单拍,照旧入场
+    assert mech.run_of(specs, 4) is None
+    assert mech.run_of(specs, 6) is None

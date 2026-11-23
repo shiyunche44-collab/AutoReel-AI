@@ -231,6 +231,35 @@ def scene_data(overlay: dict[str, Any], subject: str, idx: int = 0) -> dict[str,
             "variant": int(idx) % 4, "words": WORDS}
 
 
+def run_of(specs: Sequence[Any], pos: int) -> dict[str, Any] | None:
+    """连着几拍用同一个机构模版时,这一拍在这一串里的位置;不在串里(前后都不是同一模版)返回 None。
+
+    模版按它接着画:后面的拍不再淡入,光点 / 电量 / 转动和镜头缩放按串内时间续上,
+    不会每拍从空白重来(2026-11-23 用户嫌「像 PPT 一页页翻」)。
+    返回 {"t0": 串内起点秒, "total": 串总秒, "cont": 是否接着上一拍, "variant": 串首拍的机位}。"""
+    def scene(k: int) -> str:
+        s = specs[k]
+        if s.layout != "mech" or not s.overlay or s.duration <= 0:
+            return ""
+        return str(s.overlay.get("scene") or "")
+
+    name = scene(pos)
+    if not name:
+        return None
+    a = pos
+    while a > 0 and scene(a - 1) == name:
+        a -= 1
+    b = pos
+    while b + 1 < len(specs) and scene(b + 1) == name:
+        b += 1
+    if a == b:
+        return None
+    t0 = sum(float(specs[k].duration) for k in range(a, pos))
+    total = sum(float(specs[k].duration) for k in range(a, b + 1))
+    return {"t0": round(t0, 3), "total": round(total, 3), "cont": pos > a,
+            "variant": int(specs[a].idx) % 4}
+
+
 #: 模版里固定出现的中文(模版文件本身只许 ASCII)
 WORDS: dict[str, Any] = {
     "strokes": ["进气", "压缩", "做功", "排气"],
