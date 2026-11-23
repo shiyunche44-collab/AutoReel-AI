@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import time
+from pathlib import Path
 
 import pytest
 
@@ -160,14 +161,20 @@ def test_tag_posts_picks_fresh_hits_and_records_failures(fresh_db, tmp_path):
             raise RuntimeError("403")
         return _frames(workdir, [0, 1, 0, 1, 0, 1]), None
 
-    def ask(paths):
-        calls.append(len(paths))
-        return {"opening": "TEXT", "claim": "true", "cover": "poster"}
+    def ask(frames, cover):
+        calls.append((len(frames), cover))
+        return {"shots": [None, {"subject": "TEXT", "motion": "none", "overlays": ["big_text", "x"],
+                                 "setting": "studio", "framing": "closeup", "angle": "none",
+                                 "claim": "true"}],
+                "cover": "poster"}
 
     assert benchmark.tag_posts(grab=grab, ask=ask) == 5
-    assert calls == [3] * 5
+    assert calls == [(3, None)] * 5
     tags = fresh_db.list_benchmark_tags()
-    assert tags["h6"]["tags"] == {"opening": "text", "cover": "", "claim": True, "cuts": "fast"}
+    assert tags["h6"]["tags"] == {
+        "opening": "text", "cover": "", "claim": True, "cuts": "fast",
+        "shots": [{"subject": "text", "motion": "none", "setting": "studio", "framing": "closeup",
+                   "angle": "none", "overlays": ["big_text"], "claim": True, "t": 1}]}
     assert tags["c1"]["error"] == "403" and tags["c1"]["tags"] == {}
     # 拆过(包括失败的)不再拆;剩下的爆款下一轮接着拆
     assert [p["id"] for p in benchmark.tag_candidates()] == ["h1", "h0"]
@@ -200,3 +207,70 @@ def test_structure_compare_and_prior_features(fresh_db):
                                               "cover": "text", "cuts": "fast"})
     ids = {r["id"] for r in stats.learn_benchmark(benchmark.prior_rows(), "w")}
     assert "bench:hook_visual:hook:views" in ids or "bench:title_kind:number:views" in ids
+
+
+def test_clean_shot_keeps_vocab_and_marks_missing():
+    from app.team import benchmark
+
+    assert benchmark.clean_shot(None) is None
+    got = benchmark.clean_shot({"subject": "Car_Exterior", "motion": "飞", "overlays": "subtitle、logo",
+                                "framing": "wide", "angle": "low", "claim": "有"})
+    # 词表外 / 漏填的记 "",和明确的 none 分开
+    assert got == {"subject": "car_exterior", "motion": "", "setting": "", "framing": "wide",
+                   "angle": "low", "overlays": ["subtitle", "logo"], "claim": True}
+    assert "动作 ?" in benchmark.shot_line(got) and "叠加 字幕、台标" in benchmark.shot_line(got)
+    tags = benchmark.clean_tags({"shots": [{"subject": "scenery"}, {"subject": "person"}]})
+    assert tags["opening"] == "person" and tags["claim"] is False  # 空镜不映射,往后找
+
+
+def test_ask_questions_each_frame_and_cover_separately(monkeypatch, tmp_path):
+    from app.pipeline import vision_verdict
+    from app.providers import cli
+    from app.team import benchmark
+
+    monkeypatch.setattr(cli, "upload_temp_url", lambda p: f"u/{Path(p).name}")
+    seen = []
+
+    def judge(urls, prompt, rules, errors, what="图"):
+        seen.append((list(urls), what))
+        if what == "封面":
+            return [{"cover": "text"}], [], {}
+        return [{"subject": "person"} for _ in urls], [], {}
+
+    monkeypatch.setattr(vision_verdict, "judge", judge)
+    frames = [tmp_path / f"f_{i}.jpg" for i in (1, 3, 5)]
+    got = benchmark._ask(frames, tmp_path / "cover.jpg")
+    assert seen == [(["u/f_1.jpg", "u/f_3.jpg", "u/f_5.jpg"], "帧"), (["u/cover.jpg"], "封面")]
+    assert got["cover"] == "text" and len(got["shots"]) == 3
+
+    monkeypatch.setattr(vision_verdict, "judge", lambda urls, *a, **k: ([None] * len(urls), [], {}))
+    with pytest.raises(benchmark.TeamError):
+        benchmark._ask(frames, None)
+
+
+def test_opening_shots_and_theirs_only_dims(fresh_db):
+    from app.team import benchmark
+
+    fresh_db.add_benchmark_account(ACC)
+    shot = {"subject": "car_exterior", "motion": "driving", "setting": "road", "framing": "wide",
+            "angle": "eye", "overlays": ["subtitle", "big_text"], "claim": False, "t": 0}
+    for i, burst in enumerate((4.0, 6.0)):
+        _post(fresh_db, f"s{i}", burst)
+        fresh_db.save_benchmark_tag(f"s{i}", {"opening": "car", "claim": False, "cover": "car",
+                                              "cuts": "mid", "shots": [shot]})
+    _post(fresh_db, "old", 5.0)  # 老标签:没有逐帧五维
+    fresh_db.save_benchmark_tag("old", {"opening": "text", "claim": True, "cover": "text",
+                                        "cuts": "fast"})
+    got = benchmark.opening_shots()
+    assert got["n"] == 2 and [p["burst"] for p in got["posts"]] == [6.0, 4.0]
+    assert got["posts"][0]["shots"] == ["0s 主体 车外观 / 动作 车在行驶 / 场景 道路,叠加 字幕、大字"
+                                        " / 景别 全景 / 机位 平视"]
+    assert got["share"]["framing"] == [{"value": "wide", "label": "全景", "share": 1.0}]
+    assert got["share"]["overlay"][0]["label"] == "大字"
+
+    own = [_row("o1", 100, hook_visual="broll", pace="slow", title_kind="stake", duration="≤90s")]
+    dims = {d["dimension"]: d for d in benchmark.structure_compare(own)["dims"]}
+    assert dims["framing"]["theirs"][0]["share"] == 1.0 and dims["framing"]["ours"] == []
+    assert dims["overlay"]["theirs"][0]["value"] == "big_text"
+    assert not any("景别" in s for s in benchmark.gap_suggestions(
+        benchmark.structure_compare(own)))  # 我们没有这一维,不出建议

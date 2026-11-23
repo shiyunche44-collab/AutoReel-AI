@@ -10,8 +10,10 @@
 取值先照对标号的规律轻推一把。
 
 **拆爆款结构(`tag_posts`):** 每轮看完主页后,挑几条新抓到的爆款和几条普通作品当对照,
-ffmpeg 只读前 3 秒(每秒 2 帧)和封面,本地比相邻帧算切换快慢,再让视觉模型标开场画面类型、
-有没有判断句、封面类型。播放地址带签名几小时就过期,所以只拆刚抓到的;失败也记一行,不反复试。
+ffmpeg 只读前 3 秒(每秒 2 帧)和封面,本地比相邻帧算切换快慢;再取第 0 / 1 / 2 秒三帧**逐张**让
+视觉模型按五维拆(主体 / 主体动作 / 场景,叠加层单列 / 景别 / 机位角度,不适用必须写 none),封面
+单独问一次。开场画面类型和判断句从五维推出来。分镜前用 `team bench shots` 看(`opening_shots`)。
+播放地址带签名几小时就过期,所以只拆刚抓到的;失败也记一行,不反复试。
 
 **反爬:** 只读公开主页、一次只开一个无头浏览器、号与号之间停几秒、每号只翻一屏;
 任何一个号失败就记下原因、本轮停手,不重试。登录失效等你重新扫码后才再开浏览器。
@@ -65,11 +67,42 @@ COVER_LABEL = {"text": "大字封面", "car": "车图封面", "person": "人像�
 #: 开场画面类型 → 我们的 `hook_visual` 旋钮(人出镜我们做不了,不映射)
 OPENING_TO_HOOK = {"text": "hook", "data": "highlight", "car": "broll"}
 HOOK_TO_OPENING = {v: k for k, v in OPENING_TO_HOOK.items()}
-TAG_PROMPT = """前几张图是一条抖音汽车视频前 3 秒的画面,最后一张是它的封面。只输出 JSON:
-{"opening": "car|person|text|data", "claim": true, "cover": "text|car|person"}
-opening:开场画面主要是什么 —— car 实拍车,person 人出镜讲,text 屏幕大字,data 数据图表 / 参数卡。
-claim:开场画面或字幕里有没有一句明确的判断(如「别买」「它赢了」「最值的一款」),有填 true。
-cover:封面主体 —— text 大字为主,car 车图为主,person 人像为主。"""
+#: 逐帧五维拆解(主体 / 主体动作 / 场景 / 构图 / 机位)。每个维度都必须填,不适用填 none ——
+#: 漏填和"不适用"分开(漏填清洗后是 "",不进统计),拆解最常见的毛病就是默默漏掉一维。
+#: 单张静帧看不出镜头运动,机位只问角度;切换快慢另由相邻帧 dHash 算(`cut_speed`)。
+SHOT_VOCAB: dict[str, dict[str, str]] = {
+    "subject": {"car_exterior": "车外观", "car_interior": "车内饰", "person": "人", "text": "大字",
+                "data": "数据图表", "scenery": "空镜", "other": "其他", "none": "无"},
+    "motion": {"static": "静止", "driving": "车在行驶", "talking": "人在讲", "demo": "上手演示",
+               "other": "其他动作", "none": "无"},
+    "setting": {"studio": "棚拍", "showroom": "展厅", "street": "街边", "road": "道路",
+                "indoor": "室内", "other": "其他", "none": "无"},
+    "framing": {"closeup": "特写", "medium": "中景", "wide": "全景"},
+    "angle": {"eye": "平视", "low": "仰拍", "high": "俯拍", "overhead": "顶拍", "none": "无"},
+}
+#: 场景里的叠加层单独一层(不和场景混在一起),可多选,一个都没有填 []
+OVERLAY_LABEL = {"big_text": "大字", "subtitle": "字幕", "data_card": "数据卡", "logo": "台标"}
+SHOT_PROMPT = ("这是一条抖音汽车视频开头的一帧画面。按五个方面逐条描述:主体(是什么)、主体动作、"
+               "场景(拍摄环境;画面上叠的文字 / 字幕 / 数据卡 / 台标单独说)、构图(景别、主体在画面哪里)、"
+               "机位(平视 / 仰拍 / 俯拍)。某一方面不适用就明确写「无」,不要跳过。")
+SHOT_RULES = (
+    '输出 {"verdicts": [{"index": 1, "subject": "...", "motion": "...", "overlays": [...], '
+    '"setting": "...", "framing": "...", "angle": "...", "claim": false}]}。每个字段都要填:\n'
+    "subject:" + "|".join(SHOT_VOCAB["subject"]) + "(画面主体;车外观 / 车内饰 / 人 / 屏幕大字 / "
+    "数据图表参数卡 / 没有车的空镜)\n"
+    "motion:" + "|".join(SHOT_VOCAB["motion"]) + "(talking 人对镜头讲,demo 手在操作演示)\n"
+    "overlays:从 " + "、".join(OVERLAY_LABEL) + " 里选画面上叠着的,可多选;一个都没有填 []\n"
+    "setting:" + "|".join(SHOT_VOCAB["setting"]) + "\n"
+    "framing:" + "|".join(SHOT_VOCAB["framing"]) + "(主体占满画面是 closeup)\n"
+    "angle:" + "|".join(SHOT_VOCAB["angle"]) + "(纯大字 / 图表这类没有机位的填 none)\n"
+    "claim:画面上的字有没有一句明确判断(如「别买」「它赢了」「最值的一款」),有填 true。"
+    "看不清的字不算。")
+COVER_PROMPT = "这是一条抖音汽车视频的封面。描述封面的主体是什么、上面有哪些字。"
+COVER_RULES = ('输出 {"verdicts": [{"index": 1, "cover": "text|car|person"}]}。'
+               "cover:封面主体 —— text 大字为主,car 车图为主,person 人像为主。")
+#: 五维主体 → 老的开场类型(`opening`,先验和结构对照用);空镜 / 其他不映射
+SUBJECT_TO_OPENING = {"car_exterior": "car", "car_interior": "car", "person": "person",
+                      "text": "text", "data": "data"}
 USER_URL = "https://www.douyin.com/user/"
 
 
@@ -365,23 +398,65 @@ def cut_speed(frames: list[Path]) -> str:
     return "fast" if cuts >= 3 else "mid" if cuts else "slow"
 
 
-def _ask(paths: list[Path]) -> dict[str, Any]:
-    from ..llm.base import extract_json
-    from ..providers import cli, images
+def _ask(frames: list[Path], cover: Path | None) -> dict[str, Any]:
+    """逐张问:每帧一次五维拆解,封面单独一次。视觉模型一次给多张图只看第一张
+    (见 `pipeline.vision_verdict`),老写法把帧和封面塞进一次提问,封面类型其实是照第一帧标的。"""
+    from ..pipeline import vision_verdict
+    from ..providers import cli
 
-    text = images.describe([cli.upload_temp_url(p) for p in paths], TAG_PROMPT)
-    if not text:
-        raise TeamError("视觉模型没回话")
-    return extract_json(text)
+    errors: list[str] = []
+    shots, _, _ = vision_verdict.judge([cli.upload_temp_url(p) for p in frames], SHOT_PROMPT,
+                                       SHOT_RULES, errors, what="帧")
+    if not any(shots):
+        raise TeamError("视觉模型没回话" + (f":{errors[0]}" if errors else ""))
+    cover_tag = ""
+    if cover:
+        got, _, _ = vision_verdict.judge([cli.upload_temp_url(cover)], COVER_PROMPT, COVER_RULES,
+                                         errors, what="封面")
+        cover_tag = str((got[0] or {}).get("cover") or "")
+    return {"shots": shots, "cover": cover_tag}
+
+
+def _yes(value: Any) -> bool:
+    return value is True or str(value).strip().lower() in ("true", "1", "yes", "有")
+
+
+def clean_shot(got: dict[str, Any] | None) -> dict[str, Any] | None:
+    """一帧的五维结论清洗成固定取值;词表外的记 ""(= 没说清,不进统计)。没有结论返回 None。"""
+    if not isinstance(got, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, vocab in SHOT_VOCAB.items():
+        v = str(got.get(key) or "").strip().lower()
+        out[key] = v if v in vocab else ""
+    raw = got.get("overlays")
+    items = raw if isinstance(raw, list) else str(raw or "").replace("、", ",").split(",")
+    out["overlays"] = [o for o in OVERLAY_LABEL if o in {str(x).strip().lower() for x in items}]
+    out["claim"] = _yes(got.get("claim"))
+    return out
 
 
 def clean_tags(got: dict[str, Any]) -> dict[str, Any]:
-    opening = str(got.get("opening") or "").strip().lower()
+    """视觉结论 → 存库的标签。`shots` 是逐帧五维,`opening` / `claim` 从它推出来(老字段,
+    先验和结构对照接着用)。"""
+    # 帧是每秒一张(`tag_posts` 取第 0 / 1 / 2 秒),`t` 记秒数:中间一帧没结论也不错位
+    shots = [{**s, "t": i} for i, s in enumerate(clean_shot(x) for x in got.get("shots") or [])
+             if s is not None]
+    opening = next((SUBJECT_TO_OPENING[s["subject"]] for s in shots
+                    if s["subject"] in SUBJECT_TO_OPENING), "")
     cover = str(got.get("cover") or "").strip().lower()
-    claim = got.get("claim")
-    return {"opening": opening if opening in OPENING_LABEL else "",
-            "cover": cover if cover in COVER_LABEL else "",
-            "claim": claim is True or str(claim).lower() in ("true", "1", "yes", "有")}
+    return {"opening": opening, "cover": cover if cover in COVER_LABEL else "",
+            "claim": any(s["claim"] for s in shots), "shots": shots}
+
+
+def shot_line(shot: dict[str, Any]) -> str:
+    """一帧五维 → 一行中文。没说清的维度写「?」,不适用的写「无」。"""
+    def lab(key: str) -> str:
+        return SHOT_VOCAB[key].get(shot.get(key) or "", "?")
+
+    overlays = "、".join(OVERLAY_LABEL[o] for o in shot.get("overlays") or []) or "无"
+    return (f"主体 {lab('subject')} / 动作 {lab('motion')} / 场景 {lab('setting')},叠加 {overlays}"
+            f" / 景别 {lab('framing')} / 机位 {lab('angle')}")
 
 
 def tag_candidates(now: float | None = None) -> list[dict[str, Any]]:
@@ -398,7 +473,7 @@ def tag_candidates(now: float | None = None) -> list[dict[str, Any]]:
 
 def tag_posts(now: float | None = None, *,
               grab: Callable[[str, str, Path], tuple[list[Path], Path | None]] | None = None,
-              ask: Callable[[list[Path]], dict[str, Any]] | None = None) -> int:
+              ask: Callable[[list[Path], Path | None], dict[str, Any]] | None = None) -> int:
     """拆这轮的候选,返回拆成了几条。单条失败记下原因接着拆下一条。"""
     now = now or time.time()
     n = 0
@@ -408,7 +483,7 @@ def tag_posts(now: float | None = None, *,
                 frames, cover = (grab or _grab)(p["video_url"], p["cover_url"], Path(tmp))
                 if not frames:
                     raise TeamError("没取到画面")
-                tags = clean_tags((ask or _ask)([*frames[::2][:3], *([cover] if cover else [])]))
+                tags = clean_tags((ask or _ask)(frames[::2][:3], cover))
                 tags["cuts"] = cut_speed(frames)
                 db.save_benchmark_tag(p["id"], tags, ts=now)
                 n += 1
@@ -443,7 +518,25 @@ def prior_rows(now: float | None = None, days: int = PRIOR_DAYS) -> list[dict[st
 
 #: 周报的结构对照:(维度, 名字)。`opening` 我们这边用 hook_visual 反查
 STRUCT_DIMENSIONS = (("opening", "开场画面"), ("pace", "剪辑节奏"), ("title_kind", "标题写法"),
-                     ("duration", "时长"), ("cover", "封面"))
+                     ("duration", "时长"), ("cover", "封面"), ("framing", "开场景别"),
+                     ("overlay", "开场叠加"))
+#: 只有对标那边有的维度(我们自己的作品没有这几项标签)
+THEIRS_ONLY = ("cover", "framing", "overlay")
+#: 开场叠加层取最显眼的一种
+_OVERLAY_ORDER = ("big_text", "data_card", "subtitle", "logo")
+
+
+def opening_shot(tags: dict[str, Any]) -> dict[str, Any]:
+    """开场第一帧的五维(老标签没有 `shots`,返回空 dict)。"""
+    shots = tags.get("shots") or []
+    return shots[0] if shots else {}
+
+
+def _overlay_of(shot: dict[str, Any]) -> str:
+    if not shot:
+        return ""
+    have = set(shot.get("overlays") or [])
+    return next((o for o in _OVERLAY_ORDER if o in have), "none")
 
 
 def _shares(values: list[str], label: Callable[[str], str], top: int = 3) -> list[dict[str, Any]]:
@@ -463,8 +556,10 @@ def structure_compare(own_rows: list[dict[str, Any]], now: float | None = None) 
                                      limit=400):
         t = (tags.get(p["id"]) or {}).get("tags") or {}
         if t:
+            first = opening_shot(t)
             theirs.append({**post_features(p, t), "opening": t.get("opening") or "",
-                           "cover": t.get("cover") or "", "claim": bool(t.get("claim"))})
+                           "cover": t.get("cover") or "", "claim": bool(t.get("claim")),
+                           "framing": first.get("framing") or "", "overlay": _overlay_of(first)})
     if not theirs:
         return {"n_theirs": 0, "n_ours": len(own_rows), "dims": [], "claim_share": None}
     ours = [{**r["features"], "opening": HOOK_TO_OPENING.get(r["features"].get("hook_visual") or "", "")}
@@ -475,6 +570,10 @@ def structure_compare(own_rows: list[dict[str, Any]], now: float | None = None) 
             return lambda v: OPENING_LABEL.get(v, v)
         if dim == "cover":
             return lambda v: COVER_LABEL.get(v, v)
+        if dim == "framing":
+            return lambda v: SHOT_VOCAB["framing"].get(v, v)
+        if dim == "overlay":
+            return lambda v: OVERLAY_LABEL.get(v, "无叠加")
         return lambda v: value_label(dim, v)
 
     dims = []
@@ -483,7 +582,8 @@ def structure_compare(own_rows: list[dict[str, Any]], now: float | None = None) 
         if not their:
             continue
         dims.append({"dimension": dim, "label": name, "theirs": their,
-                     "ours": [] if dim == "cover" else _shares([x.get(dim, "") for x in ours], label_of(dim))})
+                     "ours": [] if dim in THEIRS_ONLY
+                     else _shares([x.get(dim, "") for x in ours], label_of(dim))})
     return {"n_theirs": len(theirs), "n_ours": len(ours), "dims": dims,
             "claim_share": round(sum(x["claim"] for x in theirs) / len(theirs), 2)}
 
@@ -529,6 +629,41 @@ def gap_report(now: float | None = None) -> dict[str, Any]:
                  "burst": r["burst"], "duration": r["duration"], "car": r["car"]} for r in top],
         "their_avg_duration": round(statistics.fmean(durations), 1) if durations else None,
         "structure": struct, "suggestions": gap_suggestions(struct),
+    }
+
+
+#: `team bench shots` 列多少条拆过五维的爆款
+SHOTS_LIMIT = 8
+
+
+def opening_shots(now: float | None = None, limit: int = SHOTS_LIMIT) -> dict[str, Any]:
+    """分镜 / 写稿前看:近期对标爆款的开场镜头,逐帧五维(主体 / 动作 / 场景叠加 / 景别 / 机位)。
+
+    只列拆过五维的(老标签没有逐帧结论);`share` 是这些爆款里第一帧各取值的占比。
+    """
+    now = now or time.time()
+    tags = db.list_benchmark_tags()
+    names = {a["id"]: a["nickname"] or a["note"] or a["id"][:12]
+             for a in db.list_benchmark_accounts()}
+    rows = []
+    for p in db.list_benchmark_posts(since=now - PRIOR_DAYS * 86400, min_burst=TAG_MIN_BURST,
+                                     limit=400):
+        t = (tags.get(p["id"]) or {}).get("tags") or {}
+        if t.get("shots") and p["account_id"] in names:
+            rows.append((p, t))
+    rows.sort(key=lambda pt: -pt[0]["burst"])
+    firsts = [opening_shot(t) for _, t in rows]
+    share = {key: _shares([s.get(key) or "" for s in firsts],
+                          lambda v, key=key: SHOT_VOCAB[key].get(v, v))
+             for key in ("subject", "framing", "angle")}
+    share["overlay"] = _shares([_overlay_of(s) for s in firsts],
+                               lambda v: OVERLAY_LABEL.get(v, "无叠加"))
+    return {
+        "n": len(rows), "share": share,
+        "posts": [{"title": p["title"][:60], "account": names[p["account_id"]], "burst": p["burst"],
+                   "cuts": t.get("cuts") or "", "claim": bool(t.get("claim")),
+                   "shots": [f"{s.get('t', i)}s " + shot_line(s) for i, s in enumerate(t["shots"])]}
+                  for p, t in rows[:limit]],
     }
 
 

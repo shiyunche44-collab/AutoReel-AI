@@ -322,13 +322,15 @@ def prefs(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def bench(args: argparse.Namespace) -> Any:
-    """report / list / add <主页链接或分享短链> [--note] / on|off <sec_uid> / remove <sec_uid>。"""
+    """report / shots / list / add <主页链接或分享短链> [--note] / on|off <sec_uid> / remove <sec_uid>。"""
     from ..team import benchmark
 
     act, rest = args.action, args.rest
     try:
         if act == "report":
             return benchmark.gap_report()
+        if act == "shots":
+            return benchmark.opening_shots()
         if act == "list":
             return benchmark.accounts_view()
         if act == "add":
@@ -506,7 +508,7 @@ def register(parent: Any, add: Callable[..., argparse.ArgumentParser]) -> None:
     pf.add_argument("rest", nargs="*")
     pf.add_argument("--text", default=None)
     pf.add_argument("--status", default=None)
-    bn = add("bench", bench, "对标号:report / list / add / on / off / remove", parent)
+    bn = add("bench", bench, "对标号:report / shots / list / add / on / off / remove", parent)
     bn.add_argument("action")
     bn.add_argument("rest", nargs="*")
     bn.add_argument("--note", default="")

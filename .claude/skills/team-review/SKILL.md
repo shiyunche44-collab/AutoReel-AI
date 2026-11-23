@@ -10,6 +10,7 @@ python -m app.cli team run coach           # 复盘官:算效果、更新打法�
 python -m app.cli team playbook            # 打法手册要点(写稿 / 选题前也读这个)
 python -m app.cli team growth [--days 14]  # 涨粉看板:粉丝曲线、每条主片漏斗、目标达标
 python -m app.cli team bench report        # 对标差距:爆款的开场 / 节奏 / 标题 / 时长和我们的对照
+python -m app.cli team bench shots         # 对标爆款前 3 秒逐帧五维拆解(主体 / 动作 / 场景叠加 / 景别 / 机位)
 python -m app.cli team learning <id> off|active   # 停用 / 恢复一条结论(用户同意后)
 python -m app.cli team tuning-reset <key>  # 流程体检调过的参数恢复默认(用户同意后)
 python -m app.cli team prefs list          # 审核偏好
