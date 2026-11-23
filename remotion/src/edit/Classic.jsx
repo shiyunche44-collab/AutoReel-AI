@@ -1,10 +1,13 @@
-// classic 包装(花字关键词、侧面板、章节小标、数据卡、竖屏标题带、横屏进度条、关键词冲击推)。
+// classic 包装(花字关键词、侧面板、章节小标、数据卡、竖屏标题带、横屏进度条)。关键词冲击推 2026-11-23 停用。
 // 从 Edit.jsx 原样拆出,行为不变。
 import React from "react";
 import { AbsoluteFill, Easing, interpolate, useCurrentFrame, useVideoConfig } from "remotion";
 import {
-  FONT, YELLOW, fitSize, hotSpans, plate, popIn, splitNumber, splitTitle, strokeText,
+  FONT, YELLOW, clamp01, ease, fitSize, hotSpans, plate, popIn, splitNumber, splitTitle, strokeText,
 } from "./theme.js";
+
+// 花字进场只淡入(0.25 秒),不放大不抖:用户嫌弹出放大像 PPT(2026-11-23)
+const fadeIn = (frame, fps, delay = 0) => ease(clamp01((frame / fps - delay) / 0.25));
 
 export const Hook = ({ o, accent, fps, band }) => {
   const frame = useCurrentFrame();
@@ -13,15 +16,13 @@ export const Hook = ({ o, accent, fps, band }) => {
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "center",
       background: "linear-gradient(180deg,rgba(0,0,0,0) 20%,rgba(0,0,0,.55) 100%)" }}>
       {o.props.lines.map((line, i) => {
-        const p = popIn(frame, fps, i * 0.18, { damping: 9, stiffness: 240 });
-        const shake = i === 0 ? Math.sin(frame * 1.7) * Math.max(0, 1 - frame / (fps * 0.4)) * 6 : 0;
+        const p = fadeIn(frame, fps, i * 0.18);
         const first = fitSize(o.props.lines[0], size, band.w * 0.9, 0.2);
         const fs = i === 0 ? first : Math.min(fitSize(line, size * 0.6, band.w * 0.9, 0.7), first * 0.8);
         return (
           <div key={i} style={{
             fontFamily: FONT, fontWeight: 900, fontSize: fs, lineHeight: 1.25, textAlign: "center",
-            padding: "0 5%", marginTop: i ? size * 0.12 : 0, opacity: Math.min(1, p * 1.5),
-            transform: `translateX(${shake}px) scale(${interpolate(p, [0, 1], [1.6, 1])})`,
+            padding: "0 5%", marginTop: i ? size * 0.12 : 0, opacity: p,
           }}>
             {i === 0
               ? <span style={{ color: "#fff", ...strokeText(fs, 0.08) }}>
@@ -42,14 +43,14 @@ export const Keyword = ({ o, accent, fps, band }) => {
     <AbsoluteFill style={{ justifyContent: "center", alignItems: "flex-start", padding: "0 6%",
       background: "linear-gradient(90deg,rgba(0,0,0,.5) 0%,rgba(0,0,0,0) 70%)" }}>
       {o.props.lines.map((line, i) => {
-        const p = popIn(frame, fps, i * 0.22);
+        const p = fadeIn(frame, fps, i * 0.22);
         // 第二行永远比第一行小:第一行太长被缩小时,第二行跟着缩,主次不倒
         const first = fitSize(o.props.lines[0], size, band.w * 0.86, 0.7);
         const fs = i === 0 ? first : Math.min(fitSize(line, size * 0.66, band.w * 0.86, 0.7), first * 0.8);
         return (
           <div key={i} style={{
             fontFamily: FONT, fontWeight: 900, fontSize: fs, lineHeight: 1.3, marginTop: i ? size * 0.18 : 0,
-            opacity: p, transform: `translateX(${interpolate(p, [0, 1], [-60, 0])}px) skewX(${(1 - p) * -8}deg)`,
+            opacity: p, transform: `translateX(${interpolate(p, [0, 1], [-16, 0])}px)`,
           }}>
             <span style={i === 0 ? plate(accent, "#fff", fs) : plate(YELLOW, "#111", fs)}>{line}</span>
           </div>
@@ -74,8 +75,7 @@ export const Stat = ({ o, accent, fps, band }) => {
       <div style={{ fontFamily: FONT, fontWeight: 900, fontSize: size * 0.3, letterSpacing: 2 }}>
         <span style={plate(accent, "#fff", size * 0.3)}>{o.props.label}</span></div>
       <div style={{ fontFamily: FONT, fontWeight: 900, fontSize: fitSize(o.props.value, size * 1.15, band.w * 0.9, 0.2),
-        color: YELLOW, lineHeight: 1.15, ...strokeText(size * 1.15, 0.05),
-        transform: `scale(${t > 0.8 ? 1 + 0.06 * Math.max(0, 1 - (t - 0.8) * 5) : 1})` }}>{shown}</div>
+        color: YELLOW, lineHeight: 1.15, ...strokeText(size * 1.15, 0.05) }}>{shown}</div>
       {o.props.note && <div style={{ fontFamily: FONT, fontWeight: 700, fontSize: size * 0.2, color: "#eee",
         ...strokeText(size * 0.2, 0.06) }}>{o.props.note}</div>}
     </AbsoluteFill>
@@ -285,12 +285,3 @@ export const ProgressBar = ({ chapters, duration, accent, now }) => (
   </div>
 );
 
-// 关键词冲击推:念到数字 / 车型代号时素材带快速放大 7% 再回落(0.35 秒)
-export const punchScale = (punches, now) => {
-  let s = 1;
-  for (const t0 of punches) {
-    const k = (now - t0) / 0.35;
-    if (k >= 0 && k < 1) s = Math.max(s, 1 + 0.07 * (1 - k) * (1 - k));
-  }
-  return s;
-};

@@ -18,7 +18,7 @@ import { AbsoluteFill, Img, Sequence, useCurrentFrame, useVideoConfig } from "re
 import { Cue } from "./Layer.jsx";
 import { src } from "./edit/theme.js";
 import { BandClip, WHIP, grid, useEmbeddedFont } from "./edit/Media.jsx";
-import { CLASSIC_OVERLAYS, ProgressBar, TitleBar, punchScale } from "./edit/Classic.jsx";
+import { CLASSIC_OVERLAYS, ProgressBar, TitleBar } from "./edit/Classic.jsx";
 import { BigStat, CHook, Headline } from "./edit/Headline.jsx";
 import { Chart } from "./edit/Charts.jsx";
 import { ChapterCard } from "./edit/ChapterCard.jsx";
@@ -91,7 +91,8 @@ export const Edit = (props) => {
           accent={accent} box={g.title} width={width} />
       )}
       <div style={bandStyle}>
-        <AbsoluteFill style={commercial ? {} : { transform: `scale(${punchScale(props.punches || [], now)})` }}>
+        {/* 关键词冲击推已停用(整屏一顿一顿,2026-11-23 用户反馈);punches 字段保留不读 */}
+        <AbsoluteFill>
           {clips.filter((c) => c.kind !== "beat").map((c, i) => (
             <Sequence key={`c${i}`} {...seq(c.start, c.dur)}>
               <BandClip clip={c} fps={fps} box={box} commercial={commercial} width={width} />

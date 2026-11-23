@@ -54,9 +54,7 @@ const transitionStyle = (kind, t) => {
   if (kind === "whip") {
     return { transform: `translateX(${(1 - p) * 60}%)`, filter: `blur(${(1 - p) * 18}px)` };
   }
-  if (kind === "zoom") {
-    return { transform: `scale(${1.25 - 0.25 * p})`, opacity: p };
-  }
+  // zoom(拍与拍之间)按硬切处理:放大 + 淡入像 PPT 的缩放切换(2026-11-23 用户反馈)
   return {};
 };
 
