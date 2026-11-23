@@ -43,7 +43,7 @@ pipeline/edit/edl.py      build_timeline():纯函数
   - 叠加层:hook / headline / stat / card / chapter_card;字幕复用 caption_layer 的切句
         │  timeline.json(edit_timeline.json 落盘便于复盘)
         ▼
-remotion/src/Edit.jsx     素材带(缓推 + 转场)+ 叠加层 + 白字字幕;竖屏暂时还有顶部标题带(阶段 2 去掉)
+remotion/src/Edit.jsx     整屏画面(缓推 + 转场)+ 叠加层 + 白字字幕;竖屏也铺满 9:16,不再有标题带
         │  静音 h264
         ▼
 pipeline/edit/render.py   mix.wav(render._mix_audio:旁白 + 踩点配乐底床 + 三处音效,见「声音」)
@@ -94,9 +94,12 @@ COMPOSING 只走这条合成(`explainer._compose` → `edit.project.compose`)。
    - 关键词冲击推已删(阶段 1);
    - 视觉包主题(`project.theme_of`):强调色、第二强调色、调色、图表配色跟着 look 走,
      深色强调色自动提亮到深底上看得清;
-   - 竖屏自动重构图(`pipeline/edit/reframe.py`):16:9 素材放进竖屏素材带会裁掉左右两边。
-     每刀抽一帧,按列统计边缘能量找主体的水平位置(四边 5% 不算,避开台标 / 黑边),
-     裁切窗口和推拉中心都对准它;画面很平或主体铺满全幅时居中。同一帧顺带做模糊底图;
+   - 竖屏自动重构图(`pipeline/edit/reframe.py`,剪辑重构阶段 2):横向素材铺满 9:16 会裁掉左右两大块。
+     每刀抽一帧,按列统计边缘能量,取重心和 10%–90% 分位的主体跨度(四边 5% 不算,避开台标 / 黑边),
+     `reframe.plan` 按跨度三选一:装得进窗口就对准重心不动;装不下就整刀沿主体缓慢平移
+     (`focus` → `focus_to`,速度封顶 `PAN_RATE`,相邻刀方向交替);跨度超过 `BLUR_SPAN`
+     (侧身全景,窗口只看得到一截)才整幅放中间、模糊铺底(`fit = "blur"`),并记
+     `degrade.note("reframe.blur_fill")`。看图模型的车身框还没进素材标签,暂用边缘能量;
    - 未做:概念动画 / 机构画面迁 Remotion(HyperFrames 模版多、回归基线在本机,单独排期);
      钩子 A/B(要等试点有了对题率和 2 秒跳出数据再设计)。
 4. **人工精修出口(可选)**:由 timeline.json 导出剪映草稿。
@@ -113,7 +116,12 @@ python -I scripts/edit_v2_trial.py p_xxx --no-rerank
 python -I scripts/edit_v2_trial.py --landscape     # 横屏
 ```
 
-横屏版面:素材带即全屏;图表靠上,底部约 20% 留给字幕;不画章节进度条。
+横屏版面:画面即全屏;图表靠上,底部约 20% 留给字幕;不画章节进度条。
+
+竖屏版面(剪辑重构阶段 2,`aspect.portrait_grid`):画面铺满 1080×1920,叠字避开抖音的
+底部约 18% 文案区和右侧约 12% 按钮列。标题只在开场钩子(约 3 秒)和章节卡出现;字幕约 80px
+白字细描边、在下 1/3 安全区内,数字和型号用强调色;大数字是左侧的小玻璃卡。机构拍仍是 16:9
+虚拟舞台,竖屏放在 0.16H 处、上下边缘渐隐。封面另用 `aspect.cover_grid`(仍是三段式海报)。
 所有大字(钩子 / 关键词 / 大数字)按估算宽度自动缩字号,长句不出屏;两行时第二行永远比第一行小。
 
 产物在项目目录:`output_v2_trial.mp4`(新片)、`_edit/compare.jpg`(上排旧片、下排新片)、
@@ -159,12 +167,11 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏
 | 文件 | 内容 |
 |---|---|
 | `theme.js` | 字体、缓动、描边、数字拆分、滚数、弹入等共用函数 |
-| `Media.jsx` | 素材带、运镜、转场。whip 带水平动态模糊(SVG `feGaussianBlur` 只模糊 x 方向),方向按次序左右交替,前一刀最后几帧跟着甩出 |
-| `Headline.jsx` | `CHook` 开场砸字、`Headline` 左上角大字(数字用强调色)、`BigStat` 大数字从 0 滚到位 |
+| `Media.jsx` | 整屏画面、主体跟随平移、模糊铺底兜底(`BlurFit`)、运镜、转场。whip 带水平动态模糊(SVG `feGaussianBlur` 只模糊 x 方向),方向按次序左右交替,前一刀最后几帧跟着甩出 |
+| `Headline.jsx` | `CHook` 开场砸字、`Headline` 左上角大字(数字用强调色)、`BigStat` 大数字从 0 滚到位(竖屏是小玻璃卡) |
 | `Charts.jsx` | 整屏图表 spec / compare / bars / timeline。纸纹浅底(`chart_bg: paper`)或深色底,同列字号统一,行按旁白时刻 `at` 出现,底部一行数据来源与口径 |
 | `ChapterCard.jsx` | 实拍模糊压暗,章节号 `NN / TT` + 强调色细线 + 章名 |
 | `Captions.jsx` | 白字无底字幕,横屏单行 ≤16 字(`project.CLEAN_CAPTION_CHARS`);超长句对半切时不切断数字 / 英文代号(`caption_layer._cut_at`,"2.5K" 不会拆成两条) |
-| `TitleBar.jsx` | 竖屏顶部标题带(剪辑重构阶段 2 改全屏版式时去掉) |
 
 和换章 whip 同一时刻开始的叠加层(章节卡、章节首拍的大数字 / 图表)由 `Edit.jsx` 往后挪半个 whip,
 等素材甩到位再出,不和动态模糊叠在一起。强调色:实拍上用视觉包的亮黄,纸面图表用 `chart_accent`(朱红)。

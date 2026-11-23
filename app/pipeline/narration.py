@@ -946,11 +946,11 @@ def _portrait_cover(image: Any, from_video: bool, title: str, dest: Path, subtit
     抽帧来的(成片里截的)只取画面带那一截:标题区和数据区上已经有字了。
     另出一张 3:4 的给小红书(`cover_3x4_path`):按 3:4 画幅**重新排版**,不是从 9:16
     上截一段 —— 截的话方图白底车会把主论点挤到截线外(实跑见过半行字)。"""
-    from .aspect import portrait_grid
+    from .aspect import cover_grid
 
     out_w, out_h = size
     if from_video:
-        g = portrait_grid(size)
+        g = cover_grid(size)
         fw, fh = image.size
         scale = fh / out_h
         image = image.crop((0, int(g.band.top * scale), fw, int(g.band.bottom * scale)))
@@ -1002,10 +1002,10 @@ def _draw_portrait_cover(image: Any, title: str, subtitle: str, size: tuple[int,
                          kicker: str, layout: str = "title", hook: str = "") -> Any:
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-    from .aspect import portrait_grid
+    from .aspect import cover_grid
 
     out_w, out_h = size
-    g = portrait_grid(size)
+    g = cover_grid(size)
     # 铺底:同图放大铺满,模糊、压暗
     w, h = image.size
     k = max(out_w / w, out_h / h)

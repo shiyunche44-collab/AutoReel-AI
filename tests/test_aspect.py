@@ -165,17 +165,24 @@ def test_fit_filter_with_crop_bottom_fills_the_frame():
 
 
 # --------------------------------------------------------------------------
-# 竖屏三段式网格与叠加层
+# 竖屏全屏网格与叠加层
 # --------------------------------------------------------------------------
 PORTRAIT = (1080, 1920)
 
 
-def test_portrait_grid_zones_are_ordered_and_band_is_16_9():
+def test_portrait_grid_is_full_screen_with_safe_zones():
     g = aspect.portrait_grid(PORTRAIT)
+    assert (g.band.top, g.band.bottom) == (0, 1920)  # 画面铺满整屏
+    assert g.stage is not None and (g.stage.bottom - g.stage.top) == 608  # 机构拍的 16:9 舞台
+    assert g.title.top < g.title.bottom <= g.data.top < g.data.bottom <= g.sub.top
+    assert g.sub.bottom <= int(1920 * 0.82)  # 抖音底部文案区
+    assert g.right <= int(1080 * 0.88)  # 右侧按钮列
+
+
+def test_cover_grid_keeps_three_sections():
+    g = aspect.cover_grid(PORTRAIT)
     assert g.title.top < g.title.bottom == g.band.top < g.band.bottom == g.data.top
-    assert g.data.bottom <= g.sub.top < g.sub.bottom <= int(1920 * 0.90)
     assert g.band_size == (1080, 608)
-    assert g.right <= int(1080 * 0.88)
 
 
 def _alpha_bbox(path):
@@ -191,7 +198,7 @@ def test_card_geometry_leaves_title_band_and_subtitles_free():
 
     g = aspect.portrait_grid(PORTRAIT)
     geo = cards.geo_for(PORTRAIT)
-    assert geo.top > g.band.top and geo.bottom < g.sub.top
+    assert geo.top > g.title.top and geo.bottom < g.sub.top and geo.right < g.right
 
 
 def test_landscape_card_geometry_unchanged():

@@ -57,7 +57,7 @@ def font_file() -> Path | None:
 
 def stage_media(tl: Timeline, public: Path) -> dict[str, Any]:
     """把时间线里用到的本地文件链进 Remotion 的 public 目录,返回改好 src 的 props。
-    竖屏顺带给每刀做一张模糊底图(`backdrop`)。视觉包要调色(theme.grade)时,
+    竖屏顺带给每刀定裁切窗口和平移(`_reframe`)。视觉包要调色(theme.grade)时,
     实拍 / 静图换成预裁好、套过 LUT 的中间文件(`edit/grade.py`,失败的刀用原色)。"""
     public.mkdir(parents=True, exist_ok=True)
     props = tl.to_props()
@@ -70,6 +70,9 @@ def stage_media(tl: Timeline, public: Path) -> dict[str, Any]:
             shutil.copy2(font, dest)
         props["font"] = dest.name
     sources: dict[int, Path] = {}
+    box = (int(props.get("width") or tl.width), int(props.get("height") or tl.height))
+    blurred: list[int] = []
+    n_reframed = 0
     for i, clip in enumerate(props["clips"]):
         src = clip["src"]
         if not src or src.startswith(("http:", "https:", "data:")):
@@ -86,13 +89,22 @@ def stage_media(tl: Timeline, public: Path) -> dict[str, Any]:
         clip["src"] = name
         sources[i] = Path(src)
         if clip["kind"] != "beat" and portrait:
-            _reframe(clip, Path(src), public)
+            _reframe(clip, Path(src), public, box, flip=n_reframed % 2 == 1)
+            n_reframed += 1
+            if clip.get("fit") == "blur":
+                blurred.append(i)
+    if blurred:
+        degrade.note("reframe.blur_fill",
+                     f"{len(blurred)} 刀主体太宽装不进竖屏,整幅 + 模糊铺底:第 {blurred[:12]} 刀")
     grade.apply(props, sources, public)
     return props
 
 
-def _reframe(clip: dict[str, Any], src: Path, public: Path) -> None:
-    """竖屏:抽一帧,算主体位置(`focus`)并做模糊底图(`backdrop`)。失败就居中、不要底图,不拦出片。"""
+def _reframe(clip: dict[str, Any], src: Path, public: Path, box: tuple[int, int],
+             flip: bool = False) -> None:
+    """竖屏:抽一帧,定这一刀怎么铺满整屏(`reframe.plan`):对准主体的 `focus`、
+    缓慢平移到 `focus_to`,或主体太宽时 `fit = "blur"` 配模糊底图 `backdrop`。
+    失败就居中铺满,不拦出片。"""
     at = float(clip.get("src_in") or 0.0) + min(1.0, float(clip.get("dur") or 0.0) / 2)
     stem = f"{Path(clip['src']).stem}_{int(at * 10)}"
     frame, bd = public / f"fr_{stem}.jpg", public / f"bd_{stem}.jpg"
@@ -105,13 +117,16 @@ def _reframe(clip: dict[str, Any], src: Path, public: Path) -> None:
         if proc.returncode != 0 or not frame.is_file():
             return
     try:
-        clip["focus"] = reframe.analyse(frame, None if bd.is_file() else bd)
-        clip["ar"] = reframe.aspect_of(frame)
+        out = reframe.analyse_plan(frame, box, float(clip.get("dur") or 0.0), flip, bd)
     except (OSError, ValueError):
         log.warning("重构图分析失败:%s", src, exc_info=True)
         return
-    if bd.is_file():
-        clip["backdrop"] = bd.name
+    clip.update(out)
+    if out.get("fit") == "blur":
+        if bd.is_file():
+            clip["backdrop"] = bd.name
+        else:  # 底图没做出来:退回居中铺满
+            clip["fit"] = "cover"
 
 
 def source_digest() -> str:

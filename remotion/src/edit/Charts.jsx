@@ -43,16 +43,18 @@ export const Chart = ({ o, fps, band, theme }) => {
   const H = band.height;
   const W = band.w;
   const n = Math.max(1, p.rows.length);
-  // 内容区:上 9%,下留 20% 给字幕,左右各 8%
-  const top = H * (band.land ? 0.09 : 0.06);
-  const bottom = H * (band.land ? 0.2 : 0.08);
+  // 内容区:横屏上 9%、下留 20% 给字幕、左右各 8%;竖屏右侧再让出 12% 的按钮列
+  // 竖屏整屏:顶部让出状态栏,底部让出字幕和抖音文案区(约 22%)
+  const top = H * (band.land ? 0.09 : 0.1);
+  const bottom = H * (band.land ? 0.2 : 0.24);
   const left = W * 0.08;
-  const innerW = W - left * 2;
-  const title = Math.round(H * (band.land ? 0.06 : 0.05));
+  const right = W * (band.land ? 0.08 : 0.12);
+  const innerW = W - left - right;
+  const title = Math.round(H * (band.land ? 0.06 : 0.04));
   const note = Math.round(Math.max(14, H * 0.018)); // 来源一行放在内容区底部
   const avail = H - top - bottom - title * 1.9 - (p.source ? note * 2 : 0);
   const perRow = { spec: 2.0, compare: 3.0, bars: 2.3, timeline: 2.0 }[p.kind] || 2.0;
-  const s = Math.round(Math.min(H * (band.land ? 0.062 : 0.04), avail / (n * perRow + (p.kind === "compare" ? 1.2 : 0))));
+  const s = Math.round(Math.min(H * (band.land ? 0.062 : 0.034), avail / (n * perRow + (p.kind === "compare" ? 1.2 : 0))));
 
   // 进场:0.28 秒从 1.06 倍推到 1 倍,模糊收拢;出场 0.2 秒淡出
   const enter = ease(clamp01(t / 0.28));
@@ -195,7 +197,7 @@ export const Chart = ({ o, fps, band, theme }) => {
     <AbsoluteFill style={{ opacity: out }}>
       <AbsoluteFill style={{ background: pal.bg, transform: `scale(${1.06 - 0.06 * enter})`,
         filter: enter < 1 ? `blur(${((1 - enter) * 10).toFixed(1)}px)` : undefined, opacity: clamp01(enter * 2) }}>
-        <div style={{ position: "absolute", left, right: left, top, bottom: bottom + (p.source ? note * 2 : 0),
+        <div style={{ position: "absolute", left, right, top, bottom: bottom + (p.source ? note * 2 : 0),
           fontFamily: FONT, color: pal.ink, display: "flex", flexDirection: "column" }}>
           {p.title && (
             <div style={{ display: "flex", alignItems: "center", fontSize: titleFs, fontWeight: 900,
@@ -221,7 +223,7 @@ export const Chart = ({ o, fps, band, theme }) => {
           </div>
         </div>
         {p.source && (
-          <div style={{ position: "absolute", left, right: left, bottom, fontFamily: FONT, textAlign: "right",
+          <div style={{ position: "absolute", left, right, bottom, fontFamily: FONT, textAlign: "right",
             fontSize: note, color: pal.muted, whiteSpace: "nowrap", overflow: "hidden",
             textOverflow: "ellipsis" }}>{p.source}</div>
         )}

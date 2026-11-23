@@ -1,8 +1,14 @@
-"""竖屏自动重构图:16:9 素材放进竖屏素材带会裁掉左右两边,裁切窗口对准画面主体。
+"""竖屏自动重构图:横向素材铺满 9:16 整屏会裁掉左右两大块,裁切窗口跟着画面主体走。
 
 参照 Opus Clip / CapCut 的 auto-reframe,但不跑检测模型:抽一帧,按列统计边缘能量
-(车身轮廓、车灯、轮毂这些高频细节),取能量重心作为主体的水平位置。
-天空、路面、虚化背景边缘少,权重自然低。画面很平(边缘太少)或主体铺满全幅时返回居中。
+(车身轮廓、车灯、轮毂这些高频细节),取能量重心作为主体的水平位置、10%–90% 分位作为主体跨度。
+天空、路面、虚化背景边缘少,权重自然低。
+
+`plan` 按跨度定这一刀怎么放(剪辑重构阶段 2,竖屏全屏):
+- 主体装得进 9:16 窗口:对准重心,不动;
+- 装不下但不太宽:对准重心,整刀里沿主体缓慢平移(幅度按时长封顶),看完车头看车尾;
+- 太宽(侧身全景这种,窗口只看得到一截):整幅放中间、同一画面模糊铺底(`fit = "blur"`)。
+  这是兜底,调用方要记 degrade。
 """
 from __future__ import annotations
 
@@ -54,20 +60,84 @@ def focus_x(image: Image.Image) -> float:
     return round(min(FOCUS_MAX, max(FOCUS_MIN, cx)), 3)
 
 
-def analyse(frame: Path, backdrop: Path | None = None) -> float:
-    """读抽好的一帧:返回焦点;给了 `backdrop` 就顺手写一张缩小、模糊、压暗的竖屏底图。"""
+#: 跨度不超过窗口宽度的这个倍数:算装得下,不平移
+FIT_SLACK = 1.12
+#: 跨度超过这个比例(占原片宽):裁成 9:16 只看得到一截车,改整幅 + 模糊铺底
+BLUR_SPAN = 0.7
+#: 平移速度上限(每秒走原片宽度的比例):再快就像手持乱晃
+PAN_RATE = 0.07
+
+
+def span(image: Image.Image) -> tuple[float, float, float] | None:
+    """主体的水平跨度 (左, 重心, 右),都是 0–1;画面太平(边缘太少)返回 None。"""
+    g = image.convert("L")
+    w, h = g.size
+    if w < 8 or h < 8:
+        return None
+    g = g.resize((ANALYSE_W, max(8, round(h * ANALYSE_W / w))))
+    a = np.asarray(g, dtype=np.float32)
+    mag = (np.abs(np.diff(a, axis=1))[:-1, :] + np.abs(np.diff(a, axis=0))[:, :-1])
+    rows, cols = mag.shape
+    m_r, m_c = int(rows * EDGE_IGNORE), int(cols * EDGE_IGNORE)
+    mag[:m_r, :] = 0
+    mag[rows - m_r:, :] = 0
+    mag[:, :m_c] = 0
+    mag[:, cols - m_c:] = 0
+    col = mag.sum(axis=0)
+    col = np.clip(col - np.median(col[m_c:cols - m_c] if cols > 2 * m_c else col), 0, None)
+    total = float(col.sum())
+    if total <= 1e-6 or total < mag.size * 0.5:
+        return None
+    xs = (np.arange(cols) + 0.5) / cols
+    cum = np.cumsum(col) / total
+    lo = float(xs[int(np.searchsorted(cum, 0.1))])
+    hi = float(xs[min(cols - 1, int(np.searchsorted(cum, 0.9)))])
+    cx = float((col * xs).sum() / total)
+    return round(lo, 3), round(cx, 3), round(hi, 3)
+
+
+def plan(sp: tuple[float, float, float] | None, src_ar: float, box: tuple[int, int],
+         dur: float, flip: bool = False) -> dict[str, object]:
+    """这一刀在竖屏整屏里怎么放:{"fit": "cover"|"blur", "focus": x, "focus_to": x?}。
+
+    `src_ar` 原片宽高比,`box` 画面 (宽, 高),`flip` 平移方向(调用方按刀序交替,不总往一边走)。"""
+    win = (box[0] / max(1, box[1])) / max(0.1, src_ar)  # 窗口占原片宽度的比例
+    if win >= 0.98:  # 原片本来就是竖的(或更窄):铺满就是全貌
+        return {"fit": "cover", "focus": 0.5}
+    if sp is None:
+        return {"fit": "cover", "focus": 0.5}
+    lo, cx, hi = sp
+    width = hi - lo
+    if width > BLUR_SPAN:
+        return {"fit": "blur", "focus": 0.5}
+    half = win / 2
+
+    def clamp(x: float) -> float:  # 窗口不出画
+        return round(min(1 - half, max(half, x)), 3)
+
+    if width <= win * FIT_SLACK:
+        return {"fit": "cover", "focus": clamp(cx)}
+    # 沿主体平移:从一侧走向另一侧,幅度 = min(主体多出窗口的部分, 速度上限 × 时长),以重心为中点
+    d = min(width - win, PAN_RATE * max(0.0, dur))
+    a, b = clamp(cx - d / 2), clamp(cx + d / 2)
+    if flip:
+        a, b = b, a
+    if abs(b - a) < 0.01:
+        return {"fit": "cover", "focus": clamp(cx)}
+    return {"fit": "cover", "focus": a, "focus_to": b}
+
+
+def analyse_plan(frame: Path, box: tuple[int, int], dur: float, flip: bool,
+                 backdrop: Path | None = None) -> dict[str, object]:
+    """读抽好的一帧,出 `plan`,并顺手带上原片宽高比 `ar`;要模糊铺底且给了 `backdrop` 就写底图。"""
     with Image.open(frame) as im:
         im = im.convert("RGB")
-        fx = focus_x(im)
-        if backdrop is not None:
+        ar = round(im.width / max(1, im.height), 4)
+        out = plan(span(im), ar, box, dur, flip)
+        out["ar"] = ar
+        if out["fit"] == "blur" and backdrop is not None and not backdrop.is_file():
             small = im.resize((360, max(1, round(im.height * 360 / im.width))))
             small = small.filter(ImageFilter.GaussianBlur(14))
             small = ImageEnhance.Brightness(small).enhance(0.72)
             small.save(backdrop, quality=80)
-    return fx
-
-
-def aspect_of(frame: Path) -> float:
-    """抽出那一帧的宽高比(原片的,抽帧只做了等比缩放)。"""
-    with Image.open(frame) as im:
-        return round(im.width / max(1, im.height), 4)
+    return out

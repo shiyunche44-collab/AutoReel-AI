@@ -20,14 +20,15 @@
   HF.W = (R0 && Number(R0.dataset.width)) || 1920;
   HF.H = (R0 && Number(R0.dataset.height)) || 1080;
   HF.portrait = HF.H > HF.W;
-  /** 竖屏三段式分区(占画高的比例,右侧按钮区占画宽的比例)。可由 __DATA__.grid 覆盖。
-   *  safeTop 顶部安全区 / title 标题区 / frame 16:9 画面带 / data 数据区 / sub 字幕区 /
-   *  bottom 起是平台按钮区;right 是右侧按钮区宽度 */
+  /** 竖屏全屏分区(占画高的比例,右侧按钮区占画宽的比例;和 app/pipeline/aspect.py 的
+   *  PORTRAIT_ZONES 同一套)。可由 __DATA__.grid 覆盖。
+   *  safeTop 顶部安全区 / title 标题区 / frame 横屏排布的 16:9 舞台 / data 数据区 /
+   *  sub 字幕区 / bottom 起是平台文案区;right 是右侧按钮区宽度 */
   HF.grid = Object.assign({
-    safeTop: 0.06, title: [0.06, 0.30], frame: [0.30, 0.616], data: [0.616, 0.80],
-    sub: [0.80, 0.90], bottom: 0.90, right: 0.12,
+    safeTop: 0.07, title: [0.09, 0.30], frame: [0.16, 0.4766], data: [0.4766, 0.70],
+    sub: [0.70, 0.80], bottom: 0.82, right: 0.12,
   }, D.grid || {});
-  /** 竖屏三段式里画面带(16:9)与数据区的像素位置 */
+  /** 竖屏舞台(16:9)与数据区的像素位置 */
   HF.band = { top: Math.round(HF.grid.frame[0] * HF.H), h: Math.round(HF.W * 9 / 16 / 2) * 2 };
   HF.dataBox = { top: HF.band.top + HF.band.h, bottom: Math.round(HF.grid.data[1] * HF.H),
                  left: Math.round(HF.W * 0.06), right: Math.round(HF.W * (1 - HF.grid.right)) };
@@ -41,7 +42,7 @@
    * 和平台按钮区;右侧 12% 下半屏有点赞评论按钮。模版的字和数字放在这个框里,背景随意铺满。
    */
   HF.safe = HF.portrait
-    ? { top: 210, bottom: Math.round(HF.grid.data[1] * HF.H) - 16, left: 64, right: HF.W - 64,
+    ? { top: 210, bottom: Math.round(0.80 * HF.H) - 16, left: 64, right: HF.W - 64,
         rightLow: Math.round(HF.W * (1 - HF.grid.right)) }
     : { top: 0, bottom: HF.H, left: 0, right: HF.W, rightLow: HF.W };
   HF.CW = HF.W; HF.CH = HF.H;
@@ -227,10 +228,13 @@
     HF.vs = Math.min(HF.W / (f[2] - f[0]), HF.band.h / (f[3] - f[1]));
     HF.vx = (HF.W - (f[2] - f[0]) * HF.vs) / 2 - f[0] * HF.vs;
     HF.vy = HF.band.top + (HF.band.h - (f[3] - f[1]) * HF.vs) / 2 - f[1] * HF.vs;
-    // 裁在画面带里:实拍底、镜头推近都不溢出到标题区和数据区
+    // 裁在舞台里:实拍底、镜头推近都不溢出到数据区。上下边淡出,和整屏底色融在一起,
+    // 不显出一个 16:9 的框(竖屏是整屏铺满的版式)
     const clip = HF.el("div"); clip.id = "vclip";
+    const fade = "linear-gradient(180deg,transparent 0%,#000 14%,#000 86%,transparent 100%)";
     Object.assign(clip.style, { position: "absolute", left: "0px", top: HF.band.top + "px",
-      width: HF.W + "px", height: HF.band.h + "px", overflow: "hidden" });
+      width: HF.W + "px", height: HF.band.h + "px", overflow: "hidden",
+      maskImage: fade, webkitMaskImage: fade });
     const v = HF.el("div"); v.id = "virt";
     Object.assign(v.style, { position: "absolute", left: "0px", top: "0px",
       width: HF.CW + "px", height: HF.CH + "px", transformOrigin: "0 0",

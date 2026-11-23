@@ -9,7 +9,7 @@ export const ChapterCard = ({ o, accent, fps, band }) => {
   // 换章时素材带先 whip 甩进来,Edit.jsx 已把这一层的起点挪到 whip 落定之后
   const t = frame / fps;
   const k = inOut(t, o.dur, 0.22, 0.2);
-  const size = Math.round(band.height * (band.land ? 0.1 : 0.075));
+  const size = Math.round(band.unit * (band.land ? 0.1 : 0.075));
   const name = String(o.props.name || "");
   const fs = fitSize(name, size, band.w * 0.8, 0.3);
   const n = String(o.props.n || 1).padStart(2, "0");

@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from ... import config
-from .. import aspect, library, looks
+from .. import library, looks
 from .. import render as render_mod
 from .. import timeline as timeline_mod
 from .consts import _ENC, STILL_MOTIONS
@@ -161,34 +161,8 @@ def background_clip(pieces: Sequence[library.Piece], seconds: float, size: tuple
 
 
 def footage_size(size: tuple[int, int]) -> tuple[int, int]:
-    """实拍按什么尺寸渲。横屏 = 整个画面;竖屏 = 三段式中间的画面带(1080×608,16:9)。
-
-    竖屏的实拍**先按画面带渲**(横屏那套背景逻辑原样复用:拼接、转场、运镜、
-    裁烧录字幕、分屏),再由 `band_frame` 放进竖屏画布。"""
-    if aspect.is_portrait_size(size):
-        return aspect.portrait_grid(size).band_size
+    """实拍按什么尺寸渲:整个画面。竖屏(剪辑重构阶段 2 起)也是整屏铺满,素材按 cover 裁成 9:16。"""
     return size
-
-
-def band_frame(band_clip: Path, size: tuple[int, int], dest: Path) -> Path:
-    """画面带放进竖屏画布:同一段画面放大模糊压暗铺满全幅,清晰的 16:9 画面压在画面带上。
-    上下不是黑边,而是同一画面的延伸,标题区和数据区的字压在上面也看得清。"""
-    w, h = size
-    g = aspect.portrait_grid(size)
-    graph = (f"[0:v]split[a][b];[a]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
-             f"boxblur=30:2,eq=brightness=-0.24:saturation=0.8[bg];"
-             f"[bg][b]overlay=0:{g.band.top},setsar=1,fps={render_mod.FPS},format=yuv420p[v]")
-    proc = _ff(["-i", str(band_clip), "-filter_complex", graph, "-map", "[v]", "-an", *_ENC, str(dest)])
-    if proc.returncode != 0 or not dest.is_file():
-        raise render_mod.RenderError(f"竖屏画面带合成失败:{(proc.stderr or '')[-300:]}")
-    return dest
-
-
-def _framed(clip: Path, size: tuple[int, int], work: Path) -> Path:
-    """竖屏时把画面带包成整幅画面;横屏原样返回。"""
-    if not aspect.is_portrait_size(size):
-        return clip
-    return band_frame(clip, size, work / f"{clip.stem}_framed.mp4")
 
 
 #: 概念动画的实拍底从外观组里挑(行驶、航拍也在这组),车内镜头压上数据不好看

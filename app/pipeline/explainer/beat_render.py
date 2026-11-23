@@ -26,7 +26,6 @@ from .ffmpeg import (
     CONCEPT_FOOTAGE_HINT,
     _clip_luma,
     _ff,
-    _framed,
     _piece_clip,
     background_clip,
     concept_background,
@@ -338,7 +337,7 @@ def render_beat(spec: ShotSpec, *, subject: str, size: tuple[int, int], out_dir:
 
     出的都是裸画面:标题、章节、参数、字幕由 Remotion 合成时统一叠(`edit/edl.py`)。
     它是剪辑 v2 的整屏拍(数据卡 / 概念动画 / 机构画面),也是取不到素材时的兜底片段。
-    竖屏:实拍先按画面带尺寸渲(`footage_size`),再用 `band_frame` 铺进 1080×1920。"""
+    竖屏实拍也按整屏渲(`footage_size`),素材 cover 裁成 9:16。"""
     seconds = max(0.5, spec.duration)
     recent = recent if recent is not None else []
     work = out_dir / "_work" / f"{spec.idx:03d}"
@@ -352,7 +351,6 @@ def render_beat(spec: ShotSpec, *, subject: str, size: tuple[int, int], out_dir:
         try:
             base, pieces = hook_background(subject, seconds, fsize, work / "hook", used, recent,
                                            spec.view, spec.idx)
-            base = _framed(base, size, work)
         except Exception:  # noqa: BLE001 - 冷开场做不出来:同一批关键词退回 highlight 版式
             lines = spec.overlay.get("lines") or []
             fallback = spec.model_copy(update={
@@ -416,7 +414,6 @@ def render_beat(spec: ShotSpec, *, subject: str, size: tuple[int, int], out_dir:
     else:
         base, pieces = _broll_base(spec, subject, seconds, fsize, work, used, recent, card_bg,
                                    role=role)
-        base = _framed(base, size, work)
 
     # 每一拍都出裸画面:标题、章节、参数、字幕全由 Remotion 合成时统一叠(edit/edl.py)
     dest = out_dir / f"{spec.idx:03d}.mp4"
