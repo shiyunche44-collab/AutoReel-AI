@@ -37,6 +37,8 @@ class Rule:
     high: str  # 高于上限时的提示
     #: 只对横屏比(对标片都是横屏讲解片)
     landscape_only: bool = False
+    #: 竖屏另有对标区间(targets.PORTRAIT_*):竖屏用它,不再跳过
+    portrait: tuple[float | None, float | None] | None = None
 
 
 _LUFS = (targets.TARGET_LUFS - targets.LUFS_TOLERANCE, targets.TARGET_LUFS + targets.LUFS_TOLERANCE)
@@ -45,17 +47,25 @@ RULES: tuple[Rule, ...] = (
     Rule("hook_median", "开场每刀", *targets.HOOK_SHOT_RANGE, "秒",
          "开场切得太碎", "开场一刀太长,前 5 秒抓不住人", landscape_only=True),
     Rule("body_p10", "正片短刀(p10)", *targets.BODY_SHOT_P10_RANGE, "秒",
-         "碎刀太多", "缺快切,节奏是匀速的", landscape_only=True),
+         "碎刀太多", "缺快切,节奏是匀速的", landscape_only=True,
+         portrait=targets.PORTRAIT_BODY_SHOT_P10_RANGE),
     Rule("body_median", "正片每刀中位", *targets.BODY_SHOT_MEDIAN_RANGE, "秒",
-         "整体切得偏快", "整体切得偏慢", landscape_only=True),
+         "整体切得偏快", "整体切得偏慢", landscape_only=True,
+         portrait=targets.PORTRAIT_BODY_SHOT_MEDIAN_RANGE),
     Rule("body_p90", "正片长镜头(p90)", *targets.BODY_SHOT_P90_RANGE, "秒",
-         "缺长镜头(静图多时常见:静图一刀封顶 2.5 秒)", "长镜头拖", landscape_only=True),
+         "缺长镜头(静图多时常见:静图一刀封顶 2.5 秒)", "长镜头拖", landscape_only=True,
+         portrait=targets.PORTRAIT_BODY_SHOT_P90_RANGE),
     Rule("cuts_per_minute", "每分钟切点", *targets.CUTS_PER_MINUTE_RANGE, "刀",
-         "切得太少", "切得太碎", landscape_only=True),
+         "切得太少", "切得太碎", landscape_only=True,
+         portrait=targets.PORTRAIT_CUTS_PER_MINUTE_RANGE),
     Rule("dynamic_ratio", "动态画面占比", targets.DYNAMIC_MIN, None, "",
          "画面动得少", ""),
     Rule("still_ratio", "静帧段占比", None, targets.STILL_MAX, "",
          "", "静止画面太多"),
+    Rule("flat_ratio", "画面平坦面积", None, targets.FLAT_MAX, "",
+         "", "大片纯色 / 暗底,画面没铺满"),
+    Rule("fixed_ratio", "常驻不变面积", None, targets.FIXED_MAX, "",
+         "", "有常驻标题条 / 边框占着画面"),
     Rule("lufs", "整片响度", *_LUFS, " LUFS", "偏轻", "偏响"),
     Rule("true_peak", "真峰值", None, targets.TRUE_PEAK_MAX, " dBTP", "", "可能削波"),
     Rule("quiet_gap_db", "停顿处比旁白低", None, targets.MUSIC_BED_GAP_MAX_DB, " dB",
@@ -85,6 +95,7 @@ def flat(metrics: Mapping[str, Any], cues: Sequence[Mapping[str, Any]] = ()) -> 
         "body_p10": body.get("p10"), "body_median": body.get("median"), "body_p90": body.get("p90"),
         "cuts_per_minute": metrics.get("cuts_per_minute"),
         "dynamic_ratio": metrics.get("dynamic_ratio"), "still_ratio": metrics.get("still_ratio"),
+        "flat_ratio": metrics.get("flat_ratio"), "fixed_ratio": metrics.get("fixed_ratio"),
         "lufs": metrics.get("lufs"), "true_peak": metrics.get("true_peak"),
         "quiet_gap_db": bed.get("quiet_gap_db"),
         "cps": cps(cues),
@@ -97,19 +108,21 @@ def _fmt(x: float | None) -> str:
 
 def compare(values: Mapping[str, Any], *, portrait: bool = False,
             bgm: bool = True) -> list[dict[str, Any]]:
-    """逐条和对标基线比。竖屏只比通用项(动静、响度、音乐底);没配乐不比音乐底;量不出来的跳过。"""
+    """逐条和对标基线比。竖屏比通用项(动静、版式、响度、音乐底)和有竖屏区间的刀长项;没配乐不比音乐底;量不出来的跳过。"""
     out: list[dict[str, Any]] = []
     for r in RULES:
-        if (portrait and r.landscape_only) or (r.key == "quiet_gap_db" and not bgm):
+        if (portrait and r.landscape_only and r.portrait is None) or (
+                r.key == "quiet_gap_db" and not bgm):
             continue
+        lo, hi = r.portrait if portrait and r.portrait is not None else (r.lo, r.hi)
         v = values.get(r.key)
         if not isinstance(v, (int, float)):
             continue
-        hint = (r.low if r.lo is not None and v < r.lo
-                else r.high if r.hi is not None and v > r.hi else "")
-        ok = not ((r.lo is not None and v < r.lo) or (r.hi is not None and v > r.hi))
+        hint = (r.low if lo is not None and v < lo
+                else r.high if hi is not None and v > hi else "")
+        ok = not ((lo is not None and v < lo) or (hi is not None and v > hi))
         out.append({"key": r.key, "label": r.label, "value": round(float(v), 2),
-                    "range": [r.lo, r.hi], "unit": r.unit, "ok": ok, "hint": "" if ok else hint})
+                    "range": [lo, hi], "unit": r.unit, "ok": ok, "hint": "" if ok else hint})
     return out
 
 

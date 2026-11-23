@@ -8,7 +8,8 @@ from app.pipeline.edit import style_check, targets
 
 #: 和讲解 4 条同一个量级的成片
 GOOD = {"hook_median": 2.7, "body_p10": 0.8, "body_median": 1.7, "body_p90": 3.4,
-        "cuts_per_minute": 28.0, "dynamic_ratio": 0.8, "still_ratio": 0.15, "lufs": -14.1,
+        "cuts_per_minute": 28.0, "dynamic_ratio": 0.8, "still_ratio": 0.15,
+        "flat_ratio": 0.2, "fixed_ratio": 0.0, "lufs": -14.1,
         "true_peak": -1.5, "quiet_gap_db": 25.0, "cps": 6.0}
 
 
@@ -19,6 +20,7 @@ def _metrics(**over):
          "hook": {"shots": 2, "p10": 2.5, "median": 2.7, "p90": 2.9},
          "body": {"shots": 26, "p10": 0.8, "median": 1.7, "p90": 3.4},
          "motion": [], "dynamic_ratio": 0.8, "still_ratio": 0.15,
+         "flat_ratio": 0.2, "fixed_ratio": 0.0, "fill_ratio": 0.8,
          "lufs": -14.1, "lra": 6.0, "true_peak": -1.5, "music_bed": True,
          "music_bed_detail": {"verdict": True, "quiet_gap_db": 25.0}}
     m.update(over)
@@ -57,7 +59,9 @@ def test_one_sided_rules_and_rounding():
 
 def test_portrait_checks_generic_rules_only_and_no_bgm_skips_music_bed():
     keys = {c["key"] for c in style_check.compare(GOOD, portrait=True)}
-    assert keys == {"dynamic_ratio", "still_ratio", "lufs", "true_peak", "quiet_gap_db"}
+    assert keys == {"body_p10", "body_median", "body_p90", "cuts_per_minute",
+                    "dynamic_ratio", "still_ratio", "flat_ratio", "fixed_ratio",
+                    "lufs", "true_peak", "quiet_gap_db"}
     keys = {c["key"] for c in style_check.compare(GOOD | {"quiet_gap_db": 61.0}, bgm=False)}
     assert "quiet_gap_db" not in keys
     # 量不出来的(None)跳过,不算偏离
@@ -140,3 +144,34 @@ def test_output_panel_shows_checks_and_hints():
     assert "没量出来" in tpl.render(render={"style": {"error": "ffprobe 读不出时长"}})
     assert tpl.render(render={"style": None}).strip() == ""
     assert tpl.render(render={}).strip() == ""
+
+
+def test_three_band_portrait_gets_layout_hints():
+    """竖屏三段式(L6 实测平坦 0.48、常驻 0.32):两条版式规则都报,竖屏也比。"""
+    checks = {c["key"]: c for c in style_check.compare(GOOD | {"flat_ratio": 0.48,
+                                                                "fixed_ratio": 0.32},
+                                                       portrait=True)}
+    assert not checks["flat_ratio"]["ok"] and "铺满" in checks["flat_ratio"]["hint"]
+    assert not checks["fixed_ratio"]["ok"] and "标题条" in checks["fixed_ratio"]["hint"]
+
+
+def test_layout_profile_on_synthetic_frames():
+    """全屏噪声画面:不平坦、不常驻;上半截纯色常驻条 + 下半截噪声:各占一半。"""
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(0)
+    full = rng.integers(0, 256, size=(12, 64, 36), dtype=np.uint8)
+    m = teardown.layout_profile(full)
+    assert m["flat_ratio"] < 0.05 and m["fixed_ratio"] < 0.05
+    banded = full.copy()
+    banded[:, :32, :] = 30
+    m = teardown.layout_profile(banded)
+    assert 0.4 < m["flat_ratio"] < 0.6 and 0.4 < m["fixed_ratio"] < 0.6
+
+
+def test_portrait_shot_rules_use_portrait_ranges():
+    """L6 实测:正片 p90 8.8 秒、每分钟 15.4 刀 —— 按竖屏对标区间报;横屏区间不套到竖屏上。"""
+    checks = {c["key"]: c for c in style_check.compare(
+        GOOD | {"body_median": 2.5, "body_p90": 8.8, "cuts_per_minute": 15.4}, portrait=True)}
+    assert checks["body_median"]["ok"]          # 2.5 在竖屏 1.7–3.0 里(横屏上限 2.1 会报)
+    assert checks["body_p90"]["range"] == list(targets.PORTRAIT_BODY_SHOT_P90_RANGE)
+    assert not checks["body_p90"]["ok"] and not checks["cuts_per_minute"]["ok"]

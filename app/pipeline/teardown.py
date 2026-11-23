@@ -40,6 +40,14 @@ MOTION_SIZE = (64, 36)    # 小图尺寸(宽, 高),灰度
 MOTION_DIFF = 8.0         # 相邻小图平均像素差(0–255)大于它算"动"
 CUT_DIFF = 70.0           # 大于它算"切"(换镜头),不计入动 / 静
 STILL_MIN_SECONDS = 1.0   # 连续这么久没动才算一段静帧
+LAYOUT_STEP = 1.0         # 版式指标(`layout_profile`)抽帧间隔(秒)
+LAYOUT_LONG = 192         # 版式小图的长边像素,短边按画幅
+LAYOUT_BLOCK = 8          # 平坦判定的方块边长(像素,小图上)
+LAYOUT_FLAT_STD = 4.0     # 方块内灰度标准差低于它算平坦(纯色底 / 留黑)
+# 常驻判定:一个像素在 ≥60% 的抽帧里离它的全片中位数不到 10 个灰度,算常驻(标题条 / 边框 /
+# 压暗底)。2026-11-23 标定:L6 竖屏三段式 0.32,对标讲解片和横屏全屏成片 0.00–0.01
+LAYOUT_FIXED_TOL = 10.0
+LAYOUT_FIXED_SHARE = 0.6
 CUT_MERGE_SECONDS = 0.25  # 场景检测相隔不到这么久的切点并成一个(白闪进出会报两次)
 SCENE_WIDTH = 960         # 场景检测前先缩到这个宽度,和 `run` 的代理同口径
 # 音乐底粗判(`music_bed`):看每 10 秒窗口里最安静的 10% 帧(多半是句间、词间停顿)
@@ -289,6 +297,41 @@ def motion_profile(frames: Any, step: float = MOTION_STEP) -> dict:
             "still_ratio": round(still / len(d), 3)}
 
 
+def layout_frames(path: Path, width: int, height: int) -> Any:
+    """每 LAYOUT_STEP 秒抽一张灰度图,长边 LAYOUT_LONG 像素、保持画幅,返回 (n, 高, 宽)。"""
+    if width >= height:
+        size = (LAYOUT_LONG, max(1, round(LAYOUT_LONG * height / width)))
+    else:
+        size = (max(1, round(LAYOUT_LONG * width / height)), LAYOUT_LONG)
+    return gray_frames(path, step=LAYOUT_STEP, size=size)
+
+
+def layout_profile(frames: Any) -> dict:
+    """版式指标:画面里有多少是「空的」、多少是「一直不变的」。
+
+    flat_ratio     每帧里平坦块(LAYOUT_BLOCK 见方、标准差 < LAYOUT_FLAT_STD)占的面积,
+                   取全片中位数。纯色底、上下留黑、大片暗底都算平坦;实拍画面几乎不平坦
+    fixed_ratio    全片大部分时间不变的像素(见 LAYOUT_FIXED_*)占画面的比例:
+                   常驻标题条、固定边框、留黑。全屏实拍的成片接近 0
+    fill_ratio     1 - flat_ratio,画面被内容占满的程度
+    """
+    import numpy as np
+
+    if len(frames) < 2:
+        return {"samples": len(frames), "flat_ratio": None, "fixed_ratio": None, "fill_ratio": None}
+    n, h, w = frames.shape
+    b = LAYOUT_BLOCK
+    hb, wb = h // b, w // b
+    blocks = frames[:, : hb * b, : wb * b].reshape(n, hb, b, wb, b).astype(np.float32)
+    flat = (blocks.std(axis=(2, 4)) < LAYOUT_FLAT_STD).mean(axis=(1, 2))
+    f = frames.astype(np.float32)
+    near = (np.abs(f - np.median(f, axis=0)) < LAYOUT_FIXED_TOL).mean(axis=0)
+    fixed = float((near >= LAYOUT_FIXED_SHARE).mean())
+    flat_ratio = float(np.median(flat))
+    return {"samples": int(n), "flat_ratio": round(flat_ratio, 3),
+            "fixed_ratio": round(fixed, 3), "fill_ratio": round(1 - flat_ratio, 3)}
+
+
 def music_bed(x: Any, sr: int = 16000) -> dict:
     """粗判有没有持续的音乐底。`x` 是单声道 float 采样(默认 16 kHz)。
 
@@ -346,6 +389,7 @@ def style_metrics(mp4: Path) -> dict:
     motion           0.5 秒一张 64×36 灰度图的判定计数 {step, samples, static, moving, cut, diff_median}
     dynamic_ratio    动态画面占比 = 动 /(动 + 静)
     still_ratio      静帧段占比 = 落在连续 ≥1 秒没动的段里的时间占比
+    flat_ratio / fixed_ratio / fill_ratio   版式:平坦面积、常驻面积、占满程度(见 layout_profile)
     lufs / lra / true_peak   整片 EBU R128 响度(LUFS)、响度范围(LU)、真峰值(dBTP)
     music_bed        有持续音乐底 True / 没有 False / 判不准 None;判据在 music_bed_detail
     """
@@ -354,6 +398,7 @@ def style_metrics(mp4: Path) -> dict:
     cuts = [c for c in merge_cuts(scene_cuts(mp4, width=SCENE_WIDTH))
             if c < dur - CUT_MERGE_SECONDS]
     mot = motion_profile(gray_frames(mp4))
+    lay = layout_profile(layout_frames(mp4, info["width"], info["height"]))
     loud = loudness(mp4)
     try:
         bed = music_bed(voice_qa._decode_16k(mp4))
@@ -366,6 +411,8 @@ def style_metrics(mp4: Path) -> dict:
         **shot_stats(cuts, dur),
         "motion": {k: mot[k] for k in ("step", "samples", "static", "moving", "cut", "diff_median")},
         "dynamic_ratio": mot["dynamic_ratio"], "still_ratio": mot["still_ratio"],
+        "flat_ratio": lay["flat_ratio"], "fixed_ratio": lay["fixed_ratio"],
+        "fill_ratio": lay["fill_ratio"],
         "lufs": _num(loud["integrated_lufs"]), "lra": _num(loud["lra"]),
         "true_peak": _num(loud["true_peak_dbfs"]),
         "music_bed": bed.get("verdict"), "music_bed_detail": bed,
