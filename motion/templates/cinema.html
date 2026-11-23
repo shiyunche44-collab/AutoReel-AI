@@ -72,7 +72,8 @@
       beams.forEach((b, k) => { b.style.transform = `rotate(${(b._r + Math.sin(t * 0.5 + k * 2) * 4).toFixed(2)}deg)`; });
       dust.forEach((d) => { d.style.transform = `translate(${(Math.sin(t * 0.6 + d._p) * 14).toFixed(1)}px, ${(-t * d._v).toFixed(1)}px)`; });
     }, 0, S);
-    tl.fromTo([stage, ...beams], { opacity: 0 }, { opacity: 1, duration: 1.2, ease: "power1.out" }, 0);
+    // visible from frame 0: hard cuts into this beat must not flash black
+    tl.fromTo([stage, ...beams], { opacity: 0.6 }, { opacity: 1, duration: 1.2, ease: "power1.out" }, 0);
 
     // ---- 镜头层:场景画面 + 暗场里的车 ----
     const cam = add(HF.el("div", "cam"));

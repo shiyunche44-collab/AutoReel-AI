@@ -482,7 +482,7 @@
     };
     /** 座舱中心(芯片):两轮中点,车顶到地线之间 45% 处 */
     rig.cabin = () => rig.at((geo.wheels[0] + geo.wheels[1]) / 2, geo.roof + (geo.floor - geo.roof) * 0.45);
-    tl.fromTo(bgw, { opacity: 0 }, { opacity: 1, duration: 0.5, ease: "power1.out" }, 0);
+    tl.fromTo(bgw, { opacity: 0.7 }, { opacity: 1, duration: 0.5, ease: "power1.out" }, 0); // 硬切进来不闪黑
     tl.fromTo([pool, hz], { opacity: 0 }, { opacity: 1, duration: 0.8, ease: "power1.out" }, 0.15);
     if (!P) {
       if (opt.ghost) rig.ghost = ghostCar(tl, stage, box, ch, opt.inAt || 0.1, opt.inDur || 1.2);

@@ -31,7 +31,7 @@
     const cols = D.columns || [];
     const bgw = document.getElementById("bgwrap");
     if (bgw) bgw.classList.add("studio");
-    tl.fromTo(bgw, { opacity: 0 }, { opacity: 1, duration: 0.5 }, 0);
+    tl.fromTo(bgw, { opacity: 0.7 }, { opacity: 1, duration: 0.5 }, 0); // no black flash on hard cut
     const stage = HF.add(HF.el("div")); stage.id = "stage";
     // 竖屏:同一套版式缩窄,排在画面带 + 数据区(标题区留给成片的大标题,字幕区不压)
     const PORT = HF.portrait;

@@ -53,7 +53,8 @@
     // ---- 图纸:网格 → 双线图框 ----
     const paper = add(HF.el("div", "paper"));
     const grid = add(HF.el("div", "grid"));
-    tl.fromTo([paper, grid], { opacity: 0 }, { opacity: 1, duration: 0.6, ease: "power1.out" }, 0);
+    // visible from frame 0: hard cuts into this beat must not flash black
+    tl.fromTo([paper, grid], { opacity: 0.7 }, { opacity: 1, duration: 0.6, ease: "power1.out" }, 0);
     tl.fromTo(grid, { scale: 1.06 }, { scale: 1, duration: 1.2, ease: "expo.out" }, 0);
     const fr = add(HF.el("div", "frame")), fr2 = add(HF.el("div", "frame2"));
     tl.fromTo([fr, fr2], { clipPath: "inset(0 100% 100% 0)" }, { clipPath: "inset(0 0% 0% 0)", duration: 0.9, ease: "power2.inOut", stagger: 0.1 }, 0.1);

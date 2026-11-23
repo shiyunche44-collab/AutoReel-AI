@@ -25,7 +25,7 @@ from ...models import ShotSpec
 from .. import caption_layer, knobs, library, looks, outro, sfx
 from .. import render as render_mod
 from ..explainer.planning_b import beat_subject
-from . import match, music
+from . import edl, match, music
 from . import render as edit_render
 from .edl import (
     PRERENDERED,
@@ -718,6 +718,20 @@ def candidates(project_id: str, key: str, specs: Sequence[ShotSpec], *, subject:
             "role": role, "subject": car, "current": current, "candidates": out}
 
 
+def non_footage_runs(clips: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """时间线里非实拍(逐拍成品 / 兜底)连着上屏的区间 [(起, 止)]。片尾卡不算。"""
+    runs: list[tuple[float, float]] = []
+    body = [c for c in clips if c.get("beat", -1) != -1 or c.get("kind") != "beat"]
+    for c in sorted(body, key=lambda c: float(c["start"])):
+        a, b = float(c["start"]), float(c["start"]) + float(c["dur"])
+        if c.get("kind") == "beat" or c.get("via") == "fallback":
+            if runs and abs(runs[-1][1] - a) < 0.05:
+                runs[-1] = (runs[-1][0], b)
+            else:
+                runs.append((a, b))
+    return runs
+
+
 def check(project_id: str, *, still_max: float | None = None) -> dict[str, Any]:
     """时间线体检(Claude 审片 / 改刀后看):对题、兜底、重复用素材、静图占比、
     开头结尾挂了第三方、作废的钉选。error 是不该放行的,warning 是剪辑规范(要说得出理由才留)。"""
@@ -759,6 +773,10 @@ def check(project_id: str, *, still_max: float | None = None) -> dict[str, Any]:
                        "(机构拆解片以外会被拦)")
     for k, why in dict(meta.get("pins_dropped") or {}).items():
         add("warning", f"钉选作废:{why}", k)
+    for a, b in non_footage_runs(saved["clips"]):
+        if b - a > edl.NON_FOOTAGE_MAX + 0.5:
+            add("error", f"long_non_footage:概念动画 / 机构画面连续上屏 {b - a:.1f} 秒"
+                         f"(上限 {edl.NON_FOOTAGE_MAX:.0f} 秒),中间要切实拍", f"{a:.1f}s–{b:.1f}s")
     lengths = [r["end"] - r["start"] for r in rows]
     return {"pass": not any(i["severity"] == "error" for i in issues), "issues": issues,
             "stats": {"cuts": len(rows), "pinned": sum(r["pinned"] for r in rows),

@@ -4,16 +4,21 @@
 
 剪辑规则(对标剪映「图文成片」/ 抖音信息类竖屏):
 
-1. **快慢交替的节奏，刀口尽量跟着话走**(`Pacing`,对标讲解片的刀长分布，见 targets.py):
-   刀长按 `Pacing.rhythm` 的循环取目标值，刀口吸到附近的分句开口(下一分句第一个字念出的
-   时刻，用 `char_t`;没量过按字数比例),附近没有就在句中下刀。换章第一刀、压着整屏数据的
-   拍不快切;静图一刀不超过 `Pacing.still_max`;整体随 pace 旋钮伸缩。
+1. **刀口跟着话走，节奏快慢交替**(`Pacing`,对标讲解片的刀长分布，见 targets.py):
+   带数字的分句是重音(`accent_starts`),目标刀长附近有重音开口就落在它上面，让数字和新画面
+   一起出来;没有就吸到最近的分句开口(下一分句第一个字念出的时刻，用 `char_t`;没量过按字数
+   比例),再没有才在句中下刀。目标刀长按 `Pacing.rhythm` 的循环取，只决定"大概多长";
+   换章第一刀、压着整屏数据的拍不快切;静图一刀不超过 `Pacing.still_max`;整体随 pace 伸缩。
+   成片里刀口再吸配乐拍点(`snap_cuts`,project 里做)。
 2. **每刀按它那半句取材**:`pick` 拿到的是这一刀时间内念到的原文，取材时用它做细节匹配
    (`library.fill(detail=...)`),不再整拍共用一组背景。分句标点换成空格再交给取材：刀口
    已经在这里定了，别让取材再按逗号把长镜头拆开。
 3. **开头 `HOOK_SECONDS` 秒是钩子**:每刀约 `Pacing.hook_shot` 秒 + 大标题，首刀白闪。
-4. **转场有语义**:同拍内硬切;换章 whip;进出整屏卡片 / 概念动画 zoom。
-5. **画面一直在动**:视频交替推 / 拉,静图做平移,不出现静止的整屏。
+4. **转场克制**:章内一律硬切(含进出概念动画 / 机构画面);只有换章用一刀甩切(whip);
+   首刀硬切，不闪白。
+5. **非实拍不连着霸屏**(`break_long_runs`):概念动画 / 机构画面连续超过 `NON_FOOTAGE_MAX`
+   秒，就在分句开口切出去约 `CUTAWAY` 秒实拍(按那半句取材),再切回动画接着放。
+6. **运镜克制**:视频保留原生运动，只加 ≤3% 的缓推;静图朝主体慢推。
 
 包装(博主风,对标抖音头部说车号,见 docs/edit-v2.md「包装」;剪辑重构阶段 1 起只有这一套):
 满屏实拍;关键数字 / 判断句上左上角粗斜体大字(`headline`),由分镜里核对过的数据挑,
@@ -25,7 +30,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 #: 一刀里拼接的几段素材,每段至少这么长;更短的尾巴并进前一段
@@ -46,6 +51,13 @@ HEADLINE_MIN = 1.2
 HEADLINE_MAX = 4.0
 #: 面板拍至少这么多行数据才改成整屏图表,更少的挑一行上大字
 CHART_MIN_ROWS = 3
+#: 非实拍(概念动画 / 机构画面 / 逐拍兜底)连续上屏最长多少秒，超过就切出去一刀实拍
+NON_FOOTAGE_MAX = 6.0
+#: 切出去的实拍多长(落在分句开口上，允许在这个范围里浮动)
+CUTAWAY = 2.0
+CUTAWAY_RANGE = (1.5, 2.8)
+#: 切回动画后剩下不到这么长，就不切回(实拍一直放到这一拍结束)
+CUTAWAY_TAIL = 1.0
 #: 运镜:视频缓推、静图朝主体慢推(Remotion 里都是缓动曲线)
 MOTION_VIDEO = "drift"
 MOTION_STILL = "push_slow"
@@ -65,7 +77,7 @@ class Clip:
     src: str
     src_in: float = 0.0
     motion: str = "none"
-    transition: str = "cut"  # cut / flash / whip / zoom
+    transition: str = "cut"  # cut / whip(换章);老时间线里的 flash / zoom 按硬切画
     crop_edge: float = 0.0
     crop_bottom: float = 0.0
     beat: int = -1
@@ -252,6 +264,20 @@ def clause_starts(cue: Any) -> list[float]:
     return out
 
 
+def accent_starts(cue: Any) -> list[float]:
+    """重音分句的开口:分句里有数字(参数、价格、时间)的，刀口落在它上面，数字和新画面一起出来。"""
+    text = str(_get(cue, "text") or "")
+    starts = [0] + [i + 1 for i, ch in enumerate(text[:-1]) if ch in CLAUSE_BREAKS
+                    and not (ch in ".,:" and i > 0 and text[i - 1].isdigit()
+                             and text[i + 1].isdigit())]
+    out = []
+    for k, i in enumerate(starts):
+        j = starts[k + 1] if k + 1 < len(starts) else len(text)
+        if any(ch.isdigit() for ch in text[i:j]):
+            out.append(char_time(cue, i))
+    return out
+
+
 #: 切点做过 3 位小数取整:比较时留这点余量,免得刀口那个字被算进上一刀
 _EPS = 0.005
 
@@ -315,17 +341,19 @@ class Pacing:
 
 
 def rhythm_cuts(start: float, end: float, candidates: Sequence[float], pacing: Pacing,
-                phase: int, *, first_min: float = 0.0,
-                calm: bool = False) -> tuple[list[tuple[float, float]], int]:
-    """按 `pacing.rhythm` 的循环(从第 `phase` 个接着数)在 [start, end) 里下刀。
+                phase: int, *, first_min: float = 0.0, calm: bool = False,
+                accents: Sequence[float] = ()) -> tuple[list[tuple[float, float]], int]:
+    """在 [start, end) 里按内容下刀，目标刀长按 `pacing.rhythm` 的循环(从第 `phase` 个接着数)。
 
-    每刀目标 T:离目标 ±max(snap_min, snap×T) 内有分句开口(`candidates`)就落在最近的开口上，
-    没有就在句中按 T 下刀。剩下不到 T + tail 的整段给最后一刀(拍尾不切碎刀)。
+    每刀目标 T:[0.6T, 1.5T] 里有重音开口(`accents`,带数字的分句)就落在第一个上;否则离目标
+    ±max(snap_min, snap×T) 内有分句开口(`candidates`)就落在最近的开口上;都没有才在句中按 T
+    下刀。剩下不到 T + tail 的整段给最后一刀(拍尾不切碎刀)。
     `first_min`:第一刀至少这么长(换章);`calm`:每刀至少 `pacing.calm`。返回 (刀, 新 phase)。"""
     if end - start <= 0:
         return [], phase
     floor, tail = pacing.floor, max(pacing.floor, pacing.tail)
     cands = sorted(t for t in candidates if start + floor <= t <= end - tail + 1e-6)
+    hot = sorted(t for t in accents if start + floor <= t <= end - tail + 1e-6)
     out: list[tuple[float, float]] = []
     a = start
     while True:
@@ -339,9 +367,14 @@ def rhythm_cuts(start: float, end: float, candidates: Sequence[float], pacing: P
         if want >= end - tail - 1e-6:
             out.append((a, end))
             break
+        lo = a + max(floor, 0.6 * t)
+        acc = [c for c in hot if lo - 1e-6 <= c <= a + 1.5 * t]
         tol = max(pacing.snap_min, pacing.snap * t)
         near = [c for c in cands if c >= a + floor - 1e-6 and abs(c - want) <= tol]
-        b = min(near, key=lambda c: abs(c - want)) if near else want
+        if acc:
+            b = acc[0]
+        else:
+            b = min(near, key=lambda c: abs(c - want)) if near else want
         out.append((a, b))
         a = b
     return [(round(x, 3), round(y, 3)) for x, y in out], phase
@@ -616,11 +649,11 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                                            "chapter_card", {"n": ch_idx, "name": name,
                                                             "total": len(chapters) - 1}))
         role = _role(ch_idx, len(chapters))
-        prev_beat = tl.clips[-1].kind == "beat" if tl.clips else False
 
         if not footage(s):
             tl.clips.append(Clip(start, round(end - start, 3), "beat", beat_files[s.idx],
-                                 transition="zoom" if tl.clips else "cut", beat=s.idx))
+                                 transition="whip" if tl.clips and new_chapter else "cut",
+                                 beat=s.idx))
             i += 1
             continue
 
@@ -634,6 +667,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         run_end = bounds[last][1]
         mine = [c for x in run for c in by_beat.get(beats[x].idx, [])]
         cands = [x for c in mine for x in clause_starts(c)] + [bounds[x][0] for x in run[1:]]
+        accents = [x for c in mine for x in accent_starts(c)]
         hook_end = start  # 钩子段(开头 HOOK_SECONDS 秒)单独切,之后按节奏切
         if start < HOOK_SECONDS:
             hook_end = min(end, HOOK_SECONDS)
@@ -648,7 +682,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         if run_end > hook_end:
             body, phase = rhythm_cuts(hook_end, run_end, cands, pacing, phase,
                                       first_min=pacing.chapter_open if new_chapter and ch_idx > 0
-                                      else 0.0, calm=_calm(s))
+                                      else 0.0, calm=_calm(s), accents=accents)
             spans += body
         first = True
         while spans:
@@ -688,17 +722,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                     # 静图一刀不超过 still_max:均分;这是最后一段的话,后半段另取一刀
                     d = d / math.ceil(d / pacing.still_max - 1e-9)
                     rest = j == len(got) - 1
-                if first and j == 0:
-                    if not tl.clips:
-                        trans = "flash"
-                    elif new_chapter:
-                        trans = "whip"
-                    elif prev_beat:
-                        trans = "zoom"
-                    else:
-                        trans = "cut"
-                else:
-                    trans = "cut"
+                trans = "whip" if first and j == 0 and new_chapter and tl.clips else "cut"
                 key = f"{own.idx}:{k}"
                 if kind == "beat_slice":
                     clip = Clip(round(cursor, 3), round(d, 3), "video", str(p["path"]),
@@ -741,8 +765,103 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         i = last + 1
 
     tl.overlays = space_headlines(tl.overlays)
+    tl.clips = break_long_runs(tl.clips, beats, by_beat, pick, calls)
     if outro:
         path, secs = outro
-        tl.clips.append(Clip(total, round(float(secs), 3), "beat", str(path), transition="zoom"))
+        tl.clips.append(Clip(total, round(float(secs), 3), "beat", str(path)))
         tl.duration = round(total + float(secs), 3)
     return tl
+
+
+def _non_footage(c: Clip) -> bool:
+    return c.kind == "beat" or c.via == "fallback"
+
+
+def break_long_runs(clips: Sequence[Clip], beats: Sequence[Any], by_beat: Mapping[int, list[Any]],
+                    pick: Pick, calls: dict[int, int], *,
+                    limit: float = NON_FOOTAGE_MAX) -> list[Clip]:
+    """非实拍连续上屏超过 `limit` 秒:在那一刀里找分句开口切出去约 `CUTAWAY` 秒实拍，再切回来。
+
+    切出去的实拍按那半句取材(`pick`,取材键接着这一拍往下数);切回来的动画从切出时的进度
+    往后接着放(`src_in` 跟着走),不倒回去重播。取不到实拍就不切。"""
+    spec_of = {int(s.idx): s for s in beats}
+    out: list[Clip] = []
+    run = 0.0  # 当前非实拍已经连续了多久
+    queue = list(clips)
+    while queue:
+        c = queue.pop(0)
+        if not _non_footage(c):
+            out.append(c)
+            run = 0.0
+            continue
+        room = limit - run
+        spec = spec_of.get(c.beat)
+        end = c.start + c.dur
+        if c.dur <= room + 1e-6 or c.kind != "beat" or spec is None:
+            out.append(c)
+            run += c.dur
+            continue
+        # 切出点:这一刀开始后 [room - 1.5, room] 秒里最晚的分句开口，没有就在 room 处;
+        # 离刀尾至少留 CUTAWAY_RANGE[0](切出去的实拍不能只闪一下),必要时提前切。
+        # 额度已经用完(room ≤ 0)就在这一刀开头直接切实拍
+        cues = by_beat.get(c.beat, [])
+        head_min = max(0.0, min(1.0, room))
+        hi = min(c.start + max(head_min, room), end - CUTAWAY_RANGE[0])
+        lo = min(c.start + max(head_min, room - 1.5), hi)
+        if hi < c.start + head_min - 1e-6:
+            # 这一刀太短，中间切不出像样的一刀:从开头就换成实拍(放完会超上限)
+            x = c.start
+        else:
+            opens = [t for q in cues for t in clause_starts(q) if lo - 1e-6 <= t <= hi + 1e-6]
+            x = max(opens) if opens else hi
+        # 切回点:x + CUTAWAY 附近的分句开口;切回后剩下太短就不切回
+        lo2, hi2 = x + CUTAWAY_RANGE[0], x + CUTAWAY_RANGE[1]
+        back = [t for q in cues for t in clause_starts(q) if lo2 - 1e-6 <= t <= hi2 + 1e-6]
+        y = min(back, key=lambda t: abs(t - (x + CUTAWAY))) if back else x + CUTAWAY
+        if end - y < CUTAWAY_TAIL:
+            y = end
+        y = min(y, end)
+        k = calls.get(c.beat, 0)
+        calls[c.beat] = k + 1
+        text = spoken_between(cues, x, y) or str(getattr(spec, "narration_zh", "") or "")
+        got = [p for p in pick(spec, y - x, pick_text(text), "body")
+               if p.get("path") and str(p.get("kind") or "video") != "beat_slice"]
+        if not got:
+            out.append(c)
+            run += c.dur
+            continue
+        lead = c.transition  # 换章的甩切留给这一组的第一刀
+        if x - c.start > 0.05:
+            out.append(replace(c, dur=round(x - c.start, 3)))
+            lead = "cut"
+        else:
+            x = c.start
+        cursor = x
+        for j, p in enumerate(got):
+            left = y - cursor
+            if left <= 0.05:
+                break
+            kind = "still" if str(p.get("kind") or "video") == "still" else "video"
+            d = left if j == len(got) - 1 else min(left, float(p.get("length") or left))
+            if left - d < MIN_PIECE:
+                d = left
+            out.append(Clip(round(cursor, 3), round(d, 3), kind, str(p["path"]),
+                            src_in=round(float(p.get("start") or 0.0), 3),
+                            motion=MOTION_STILL if kind == "still" else MOTION_VIDEO,
+                            transition=lead if j == 0 else "cut",
+                            crop_edge=float(p.get("crop_edge") or 0.0),
+                            crop_bottom=float(p.get("crop_bottom") or 0.0),
+                            beat=c.beat, text=text, item_id=str(p.get("item_id") or ""),
+                            need=bool(p.get("need")), match=str(p.get("match") or ""),
+                            via=str(p.get("via") or ""), key=f"{c.beat}:{k}",
+                            source_url=str(p.get("source_url") or ""),
+                            platform=str(p.get("platform") or ""),
+                            license_status=str(p.get("license_status") or ""),
+                            third_party=bool(p.get("third_party"))))
+            cursor += d
+        run = 0.0
+        if y < end - 1e-6:
+            # 动画接着切出前的进度往下放
+            queue.insert(0, replace(c, start=round(y, 3), dur=round(end - y, 3),
+                                    src_in=round(c.src_in + (y - c.start), 3), transition="cut"))
+    return out

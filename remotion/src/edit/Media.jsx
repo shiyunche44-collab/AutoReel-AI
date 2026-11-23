@@ -4,7 +4,7 @@ import {
   AbsoluteFill, Img, OffthreadVideo, staticFile, useCurrentFrame,
   continueRender, delayRender,
 } from "remotion";
-import { clamp01, ease, easeInOut, src } from "./theme.js";
+import { clamp01, easeInOut, src } from "./theme.js";
 
 // 版面网格。竖屏(剪辑重构阶段 2)画面铺满整屏,和 app/pipeline/aspect.py 的 PORTRAIT_ZONES 同一套:
 //   title 9–30% 标题区(钩子 / 关键句 / 章节卡)、data 48–70% 数据区、字幕底边在 80%,
@@ -51,7 +51,6 @@ export const motionTransform = (motion, p) => {
 // 方向按换章次序交替;模糊用 SVG 的单向高斯(CSS blur 只能各向同性)
 export const WHIP = 0.24;
 const WHIP_SHIFT = 9; // %:位移不大,主要靠模糊;放大 1.2 盖住边
-const ZOOM_IN = 0.26;
 
 // 运镜之外的转场位移:返回 { style, blur };blur 是这一帧的水平模糊像素(0 = 不用滤镜)
 const transitionMove = (clip, t, dur, width) => {
@@ -68,11 +67,6 @@ const transitionMove = (clip, t, dur, width) => {
     const dir = clip.exitDir || 1;
     return { style: { transform: `translateX(${-dir * k * WHIP_SHIFT}%) scale(${1 + 0.2 * k})` },
       blur: maxBlur * k };
-  }
-  if (clip.transition === "zoom" && t < ZOOM_IN) {
-    const k = 1 - ease(clamp01(t / ZOOM_IN));
-    return { style: { transform: `scale(${1 + 0.14 * k})`, filter: `blur(${(k * 10).toFixed(1)}px)` },
-      blur: 0 };
   }
   return { style: {}, blur: 0 };
 };
@@ -138,7 +132,7 @@ const BlurFit = ({ clip, p, fps }) => {
   );
 };
 
-// 首刀的 flash 不画白闪(第 0 帧整张白,信息流首帧 / 自动截图像坏片),按硬切处理
+// 转场只有硬切和换章 whip(剪辑重构阶段 3);老时间线里的 flash / zoom 都按硬切画
 export const BandClip = ({ clip, fps, box = null, width = 1920 }) => {
   const frame = useCurrentFrame();
   const t = frame / fps;

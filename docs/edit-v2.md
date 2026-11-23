@@ -36,8 +36,11 @@
 pipeline/edit/edl.py      build_timeline():纯函数
   - 实拍按 `Pacing` 的快慢节奏下刀,目标附近有分句开口就落在开口上;同章同视角的拍连起来下长镜头
   - 每刀把"这一刀念到的半句"交给 pick() 取材 → library.fill(detail=半句)
-  - 开头 3 秒钩子:每刀约 1.5–2.5s + 大标题(首刀记成 flash,画的时候按硬切)
-  - 转场:同拍硬切 / 换章 whip / 进出整屏画面 zoom
+  - 开头 3 秒钩子:每刀约 1.5–2.5s + 大标题(首刀硬切)
+  - 刀口按内容:带数字的分句(重音)优先下刀,其次分句开口,`Pacing.rhythm` 只给目标刀长
+  - 转场:章内一律硬切(含进出动画),只有换章 whip
+  - 非实拍连续不超过 `NON_FOOTAGE_MAX`(6 秒):`break_long_runs` 在分句开口切出约 2 秒实拍再切回,
+    动画接着进度放;`edit check` 超限报 error `long_non_footage`
   - concept / mech 和 Remotion 不认识的卡片用逐拍渲染的**裸画面**整段放(不带标题、章节条);
     取不到素材退回逐拍成品对应片段
   - 叠加层:hook / headline / stat / card / chapter_card;字幕复用 caption_layer 的切句
@@ -160,7 +163,7 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏
   (`beat_overlays`)。panel 拍够 3 行(`CHART_MIN_ROWS`)转整屏图表,不够就挑一个带数字的行出大字。
 - 限流(`space_headlines`):大字和前后的大字、钩子、大数字至少隔 `HEADLINE_GAP`(6 秒),
   压在图表上的不要,章节卡没走就等它走;章节第一拍就是大数字 / 图表时不出章节卡(两层会叠在一起)。
-- 运镜只有缓动的 `drift`(≤3%)和 `push_slow`;转场默认硬切,换章 whip,首刀白闪。
+- 运镜只有缓动的 `drift`(≤3%)和 `push_slow`;转场默认硬切,换章 whip(剪辑重构阶段 3 删了首刀白闪和进出动画的 zoom)。
 
 **组件**(`remotion/src/edit/`,`Edit.jsx` 只做编排):
 

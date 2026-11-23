@@ -69,7 +69,7 @@ def test_each_cut_picks_footage_for_its_own_clause():
     # 钩子段每刀不超过 hook_shot,且首刀白闪
     hook = [c for c in tl.clips if c.start < edl.HOOK_SECONDS]
     assert len(hook) >= 2 and all(c.dur <= edl.Pacing().hook_shot + 1e-6 for c in hook)
-    assert tl.clips[0].transition == "flash"
+    assert tl.clips[0].transition == "cut"  # 首刀硬切，不闪白
     assert any(o.type == "hook" and o.props["lines"] == ["2秒破百?"] for o in tl.overlays)
     # 换章 whip + 章节标牌
     first_body = next(c for c in tl.clips if c.beat == 1)
@@ -81,7 +81,7 @@ def test_each_cut_picks_footage_for_its_own_clause():
         assert x.start + x.dur == pytest.approx(y.start, abs=0.01)
 
 
-def test_prerendered_beats_are_whole_and_zoomed_and_overlays_carried():
+def test_prerendered_beats_are_whole_and_hard_cut_and_overlays_carried():
     specs = [_spec(0, 4.0), _spec(1, 5.0, layout="concept", overlay={"scene": "battery"}),
              _spec(2, 4.0, layout="stat", overlay={"kind": "stat", "label": "续航",
                                                     "value": "620km", "at": 1.0}),
@@ -91,9 +91,9 @@ def test_prerendered_beats_are_whole_and_zoomed_and_overlays_carried():
     tl = edl.build_timeline(specs, [], size=(1080, 1920), fps=30, pick=_picker(log),
                             beat_files={1: "/b/1.mp4"})
     concept = [c for c in tl.clips if c.beat == 1]
-    assert len(concept) == 1 and concept[0].kind == "beat" and concept[0].transition == "zoom"
+    assert len(concept) == 1 and concept[0].kind == "beat" and concept[0].transition == "cut"
     after = next(c for c in tl.clips if c.beat == 2)
-    assert after.transition == "zoom"
+    assert after.transition == "cut"  # 章内进出动画一律硬切
     stat = next(o for o in tl.overlays if o.type == "stat")
     assert stat.start == pytest.approx(9.0) and stat.props["value"] == "620km" and stat.props["at"] == 1.0
     # 一行的面板:带数字的行上大字(和大数字隔不到 6 秒时让给大数字)
@@ -188,7 +188,7 @@ def test_packaging_uses_chapter_cards_and_headlines():
     assert edl.HEADLINE_MIN <= head.dur <= edl.HEADLINE_MAX
     # 视频缓推、不按刀序号交替推拉
     assert {c.motion for c in tl.clips} == {edl.MOTION_VIDEO}
-    assert tl.clips[0].transition == "flash"
+    assert tl.clips[0].transition == "cut"  # 首刀硬切，不闪白
     assert next(c for c in tl.clips if c.beat == 1).transition == "whip"
 
 
@@ -369,3 +369,92 @@ def test_cross_beat_shot_without_footage_falls_back_beat_by_beat():
     assert [(c.start, c.dur, c.src, c.src_in, c.beat) for c in run] == [
         (3.0, 2.0, "/b/1.mp4", 0.0, 1), (5.0, 2.0, "/b/2.mp4", 0.0, 2)]
     assert {c.key for c in run} == {"1:0"} and {c.via for c in run} == {"fallback"}
+
+
+# --------------------------------------------------------------------------
+# 剪辑重构阶段 3:按内容下刀、非实拍不霸屏
+# --------------------------------------------------------------------------
+def test_accent_starts_mark_clauses_with_numbers():
+    cue = {"start": 0.0, "end": 6.0, "text": "它不算快,零百要8秒,但够用", "shot_idx": 0}
+    got = edl.accent_starts(cue)
+    assert len(got) == 1 and got[0] == pytest.approx(edl.char_time(cue, 5))
+
+
+def test_rhythm_cuts_land_on_accent_clause():
+    pacing = edl.Pacing(rhythm=(2.0,))
+    # 2.0 附近的普通开口是 2.1,但 2.6 是带数字的分句:落在重音上
+    spans, _ = edl.rhythm_cuts(0.0, 8.0, [2.1, 2.6, 5.0], pacing, 0, accents=[2.6])
+    assert spans[0] == (0.0, 2.6)
+    spans, _ = edl.rhythm_cuts(0.0, 8.0, [2.1, 2.6, 5.0], pacing, 0)
+    assert spans[0] == (0.0, 2.1)
+
+
+def test_long_concept_run_gets_footage_cutaways_and_resumes():
+    specs = [_spec(0, 3.0, chapter="原理")] + [
+        _spec(i, 5.0, layout="concept", chapter="原理", overlay={"scene": "battery"})
+        for i in range(1, 5)]
+    cues = [_cue(0, 0.0, 3.0, "先看结构", 0)] + [
+        _cue(i, 3.0 + 5.0 * (i - 1), 8.0 + 5.0 * (i - 1), "发动机只发电,电机负责驱动车轮", i)
+        for i in range(1, 5)]
+    log: list = []
+    tl = edl.build_timeline(specs, cues, size=(1080, 1920), fps=30, pick=_picker(log),
+                            beat_files={i: f"/b/{i}.mp4" for i in range(1, 5)})
+    run = 0.0
+    for c in tl.clips:
+        run = run + c.dur if c.kind == "beat" else 0.0
+        assert run <= edl.NON_FOOTAGE_MAX + 1e-6
+    assert any(c.kind == "video" and c.beat >= 1 for c in tl.clips)
+    # 切回来的动画接着进度放,不重播
+    resumed = [c for c in tl.clips if c.kind == "beat" and c.src_in > 0]
+    assert resumed and all(c.src_in == pytest.approx(c.start - (3.0 + 5.0 * (c.beat - 1)), abs=0.01)
+                           for c in resumed)
+    # 首尾相接
+    for x, y in zip(tl.clips, tl.clips[1:], strict=False):
+        assert x.start + x.dur == pytest.approx(y.start, abs=0.01)
+    assert sum(c.dur for c in tl.clips) == pytest.approx(23.0, abs=0.01)
+
+
+def test_cutaway_skipped_when_no_footage():
+    specs = [_spec(i, 5.0, layout="concept", chapter="原理") for i in range(3)]
+    tl = edl.build_timeline(specs, [], size=(1080, 1920), fps=30, pick=lambda *a: [],
+                            beat_files={i: f"/b/{i}.mp4" for i in range(3)})
+    assert [c.kind for c in tl.clips] == ["beat"] * 3
+
+
+def test_non_footage_runs_merge_adjacent_beats_and_skip_outro():
+    from app.pipeline.edit import project
+
+    clips = [{"start": 0.0, "dur": 2.0, "kind": "video", "beat": 0},
+             {"start": 2.0, "dur": 4.0, "kind": "beat", "beat": 1},
+             {"start": 6.0, "dur": 4.0, "kind": "beat", "beat": 2},
+             {"start": 10.0, "dur": 1.0, "kind": "video", "beat": 2, "via": "fallback"},
+             {"start": 11.0, "dur": 2.0, "kind": "video", "beat": 3},
+             {"start": 13.0, "dur": 3.0, "kind": "beat", "beat": -1}]  # 片尾卡
+    assert project.non_footage_runs(clips) == [(2.0, 11.0)]
+
+
+def test_cutaway_moves_earlier_instead_of_overrunning():
+    # 第二拍 4.2 秒、只剩 3.4 秒额度:切出点离拍尾太近时提前切，不让动画整段放完
+    specs = [_spec(0, 2.6, layout="concept", chapter="原理"),
+             _spec(1, 4.2, layout="concept", chapter="原理")]
+    tl = edl.build_timeline(specs, [], size=(1080, 1920), fps=30, pick=_picker([]),
+                            beat_files={0: "/b/0.mp4", 1: "/b/1.mp4"})
+    run = 0.0
+    for c in tl.clips:
+        run = run + c.dur if c.kind == "beat" else 0.0
+        assert run <= edl.NON_FOOTAGE_MAX + 1e-6
+    cut = next(c for c in tl.clips if c.kind == "video")
+    assert cut.dur >= edl.CUTAWAY_RANGE[0] - 1e-6
+
+
+def test_chain_of_short_concepts_still_gets_cutaways():
+    specs = [_spec(i, 2.1, layout="concept", chapter="原理") for i in range(8)]
+    tl = edl.build_timeline(specs, [], size=(1080, 1920), fps=30, pick=_picker([]),
+                            beat_files={i: f"/b/{i}.mp4" for i in range(8)})
+    run = 0.0
+    for c in tl.clips:
+        run = run + c.dur if c.kind == "beat" else 0.0
+        assert run <= edl.NON_FOOTAGE_MAX + 1e-6
+    assert all(c.dur > 0.05 for c in tl.clips)
+    for x, y in zip(tl.clips, tl.clips[1:], strict=False):
+        assert x.start + x.dur == pytest.approx(y.start, abs=0.01)
