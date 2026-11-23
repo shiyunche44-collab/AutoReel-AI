@@ -64,7 +64,7 @@ def _no_machine_review(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_carmedia_videos(monkeypatch):
-    """素材池找源会去汽车之家 / 易车列车系视频(联网);默认返回空,要测的自己打桩。"""
+    """素材池找源会去汽车之家 / 懂车帝 / 易车列车系视频(联网);默认返回空,要测的自己打桩。"""
     from app.providers import carmedia_video
 
     monkeypatch.setattr(carmedia_video, "videos", lambda *a, **k: [])

@@ -1,4 +1,4 @@
-"""车媒视频源(汽车之家 / 易车)的解析,以及找源时排在官方之后、关键词搜索之前。"""
+"""车媒视频源(汽车之家 / 懂车帝 / 易车)的解析,以及找源时排在官方之后、关键词搜索之前。"""
 from __future__ import annotations
 
 import json
@@ -169,3 +169,69 @@ def test_carmedia_off_for_categories_without_switch(monkeypatch):
     monkeypatch.setattr(cm, "videos", lambda *a, **k: pytest.fail("这个品类没开车媒视频"))
     monkeypatch.setattr(platform_video, "search", lambda q, **k: [])
     lib_mod.discover(Library(subject="某婴儿车", category="baby_long"), ["某品牌"], [])
+
+
+# --------------------------------------------------------------------------
+# 懂车帝
+# --------------------------------------------------------------------------
+def _dcd_page(series: str, news: list[dict]) -> str:
+    props = {"seriesId": series, "pgcData": {"news": news, "total": len(news)}}
+    return (f'<script id="__NEXT_DATA__" type="application/json">'
+            f'{json.dumps({"props": {"pageProps": props}})}</script>')
+
+
+DCD_NEWS = [
+    {"unique_id_str": "7264943699283411517", "title": "腾势N8正式上市 &amp; 实拍", "has_video": True,
+     "user_info": {"name": "趣车坊"}, "video_info": {"video_duration": 186, "width": 1920}},
+    {"unique_id_str": "7264943699283411518", "title": "图文", "has_video": False},
+    {"unique_id_str": "bad", "title": "坏数据", "has_video": True, "video_info": {}},
+]
+
+
+def test_parse_dongchedi_list():
+    hits = cm.parse_dongchedi_list(_dcd_page("8898", DCD_NEWS), "8898", "新车")
+    assert [h.url for h in hits] == ["https://www.dongchedi.com/video/7264943699283411517"]
+    h = hits[0]
+    assert h.platform == "dongchedi" and h.duration == 186 and h.uploader == "懂车帝·趣车坊"
+    assert h.title == "腾势N8正式上市 & 实拍" and not h.official
+    # 页面不是这个车系的(没登录被跳走)就不要
+    assert cm.parse_dongchedi_list(_dcd_page("1455", DCD_NEWS), "8898") == []
+    assert cm.parse_dongchedi_list("<html>登录</html>", "8898") == []
+    assert cm.site_of("https://www.dongchedi.com/video/7264943699283411517") == "dongchedi"
+
+
+def test_dongchedi_videos_skip_without_login(monkeypatch):
+    monkeypatch.setattr(official, "dongchedi_cookies", lambda: {})
+    monkeypatch.setattr(official, "find_dongchedi_series", lambda s: pytest.fail("没登录不该去搜"))
+    errors: list[str] = []
+    assert cm.dongchedi_videos("腾势N8", errors=errors) == []
+    assert errors and "登录" in errors[0]
+
+
+def test_dongchedi_playable_lets_page_fetch_stream_and_caches(monkeypatch):
+    monkeypatch.setattr(official, "dongchedi_cookies", lambda: {"sessionid": "s", "x": "1"})
+    monkeypatch.setattr(cm, "_dcd_play_cache", {})
+    calls = []
+
+    def fake_capture(page_url, pattern, *, cookies=None, **k):
+        calls.append(cookies)
+        return "https://v26-microapp-dcar.dcarvod.com/abc/video/tos/cn/x/?lr=unwatermarked"
+
+    monkeypatch.setattr(cm.browser_fetch, "capture_media", fake_capture)
+    url = "https://www.dongchedi.com/video/7264943699283411517"
+    got = cm.playable(url)
+    assert "dcarvod.com" in got.url and got.referer == cm.DCD_REFERER
+    # 只带懂车帝域下的 cookie
+    assert {c["name"] for c in calls[0]} == {"sessionid", "x"}
+    assert all(c["domain"] == ".dongchedi.com" for c in calls[0])
+    # 同一条切多段:不再开浏览器
+    cm.playable(url)
+    assert len(calls) == 1
+
+
+def test_dongchedi_playable_no_stream_is_platform_error(monkeypatch):
+    monkeypatch.setattr(official, "dongchedi_cookies", lambda: {"sessionid": "s"})
+    monkeypatch.setattr(cm, "_dcd_play_cache", {})
+    monkeypatch.setattr(cm.browser_fetch, "capture_media", lambda *a, **k: "")
+    with pytest.raises(platform_video.PlatformError, match="取流"):
+        cm.playable("https://www.dongchedi.com/video/1")

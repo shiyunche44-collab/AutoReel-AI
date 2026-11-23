@@ -12,7 +12,11 @@
 - **易车**:车系视频页 `car.yiche.com/<slug>/shipin/` 对脚本回腾讯验证码,只走浏览器
   兜底(和易车图库同一个登录态,人工 `browser_unblock` 过一次);播放页
   `vc.yiche.com/vplay/<id>.html` 直连可抓,schema.org VideoObject 里有 mp4 直链。
-- **懂车帝**:还没接。全站要登录,播放地址要走站内签名接口,先不做。
+- **懂车帝**:全站要登录(和懂车帝图库同一份登录态)。车系视频页
+  `www.dongchedi.com/auto/series/<id>/video-<分类>` 带登录 cookie 直连可抓,按「新车 →
+  评测 → 导购」取。播放地址要页面里的签名接口现换,这里**不调那个接口**:用浏览器
+  带登录态打开视频页,让页面自己取流,听它请求的媒体地址(`browser_fetch.capture_media`)。
+  开一次浏览器十几秒,换到的直链在进程里缓存一会儿,同一条切多段不用反复开。
 
 解析不出来一律当没结果,站点改版只是少一路。
 """
@@ -22,6 +26,8 @@ import html
 import json
 import logging
 import re
+import threading
+import time
 from dataclasses import dataclass
 
 from . import browser_fetch, cooldown, official, platform_video, webassets
@@ -54,6 +60,18 @@ _YICHE_LINK_RE = re.compile(
     r'<a[^>]+href="((?:https?:)?//vc\.yiche\.com/vplay/(\d+)\.html)[^"]*"([^>]*)>(.*?)</a>', re.S)
 _LD_JSON_RE = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
 
+DCD_REFERER = "https://www.dongchedi.com/"
+DCD_LIST = "https://www.dongchedi.com/auto/series/{series}/video-{cat}"
+#: 车系视频分类:代号 → 标签。新车(上市 / 静态)最贴主体,其次评测、导购
+DCD_CATEGORIES: tuple[tuple[str, str], ...] = (("newcar", "新车"), ("evaluating", "评测"),
+                                               ("guide", "导购"))
+DCD_VIDEO = "https://www.dongchedi.com/video/{gid}"
+_DCD_VIDEO_RE = re.compile(r"^https?://www\.dongchedi\.com/video/(\d+)")
+#: 页面自己请求的媒体流(字节的视频 CDN)
+DCD_MEDIA_PATTERN = r"dcarvod\.com/|/video/tos/"
+#: 换到的直链在进程里留多久(秒);签名一般几小时才过期
+DCD_PLAY_TTL = 20 * 60
+
 #: 播放接口被风控的冷却键(`cooldown`)
 COOLDOWN_KEY = "carmedia.{site}"
 COOLDOWN_SECONDS = 3600
@@ -68,12 +86,18 @@ class Playable:
     duration: float = 0.0
 
 
+_dcd_play_cache: dict[str, tuple[float, Playable]] = {}
+_dcd_play_lock = threading.Lock()
+
+
 def site_of(url: str) -> str:
     """车媒视频页属于哪个站;不是车媒视频页返回空。"""
     if _AUTOHOME_VIDEO_RE.match(url or ""):
         return "autohome"
     if _YICHE_VPLAY_RE.match(url or ""):
         return "yiche"
+    if _DCD_VIDEO_RE.match(url or ""):
+        return "dongchedi"
     return ""
 
 
@@ -282,13 +306,118 @@ def _yiche_playable(page_url: str) -> Playable:
 
 
 # --------------------------------------------------------------------------
+# 懂车帝
+# --------------------------------------------------------------------------
+def parse_dongchedi_list(body: str, series: str,
+                         label: str = "") -> list[platform_video.PlatformHit]:
+    """车系视频页 → 视频(视频页地址、标题、作者、时长)。页面不是这个车系的
+    (没登录被跳走、车系改了号)返回空,免得收进别的车的视频。"""
+    m = _NEXT_DATA_RE.search(body)
+    if not m:
+        return []
+    try:
+        props = json.loads(m.group(1))["props"]["pageProps"]
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return []
+    if str(props.get("seriesId") or "") != str(series):
+        return []
+    out: list[platform_video.PlatformHit] = []
+    for item in (props.get("pgcData") or {}).get("news") or []:
+        if not isinstance(item, dict) or not item.get("has_video"):
+            continue
+        gid = str(item.get("unique_id_str") or "")
+        info = item.get("video_info") or {}
+        if not gid.isdigit() or not isinstance(info, dict):
+            continue
+        author = str((item.get("user_info") or {}).get("name") or "").strip()
+        out.append(platform_video.PlatformHit(
+            platform="dongchedi", url=DCD_VIDEO.format(gid=gid),
+            title=html.unescape(str(item.get("title") or "")).strip(),
+            uploader=f"懂车帝·{author}" if author else "懂车帝",
+            duration=float(info.get("video_duration") or 0.0),
+            extra={"category": label}))
+    return out
+
+
+def dongchedi_videos(subject: str, *, limit: int = PER_SITE,
+                     errors: list[str] | None = None) -> list[platform_video.PlatformHit]:
+    """懂车帝这台车的车系视频,按分类顺序(新车 → 评测 → 导购)取满 `limit` 条。没登录跳过。"""
+    import httpx
+
+    cookies = official.dongchedi_cookies()
+    if not cookies.get(official.DCD_LOGIN_COOKIE):
+        if errors is not None:
+            errors.append("懂车帝视频要登录(素材库页「登录懂车帝」),这次跳过")
+        return []
+    try:
+        cooldown.check(COOLDOWN_KEY.format(site="dongchedi"))
+    except cooldown.Cooling as exc:
+        if errors is not None:
+            errors.append(f"懂车帝视频冷却中:{exc}")
+        return []
+    series = official.find_dongchedi_series(subject)
+    if not series:
+        if errors is not None:
+            errors.append(f"懂车帝没找到「{subject}」的车系,懂车帝视频这次跳过")
+        return []
+    out: list[platform_video.PlatformHit] = []
+    seen: set[str] = set()
+    headers = {"User-Agent": webassets.BROWSER_UA, "Referer": DCD_REFERER}
+    with httpx.Client(headers=headers, cookies=cookies, timeout=20,
+                      follow_redirects=True) as client:
+        for cat, label in DCD_CATEGORIES:
+            if len(out) >= limit:
+                break
+            page = DCD_LIST.format(series=series, cat=cat)
+            try:
+                body = client.get(page).text
+            except Exception as exc:  # noqa: BLE001 - 一个分类打不开只是少几条
+                if errors is not None:
+                    errors.append(f"懂车帝视频列表({label})打不开:{str(exc)[:80]}")
+                continue
+            for hit in parse_dongchedi_list(body, series, label):
+                if hit.url in seen:
+                    continue
+                seen.add(hit.url)
+                out.append(hit)
+                if len(out) >= limit:
+                    break
+    return out
+
+
+def _dongchedi_playable(page_url: str) -> Playable:
+    """浏览器带登录态打开视频页,听页面自己请求的媒体地址。换到的直链缓存一会儿。"""
+    with _dcd_play_lock:
+        cached = _dcd_play_cache.get(page_url)
+        if cached and time.time() - cached[0] < DCD_PLAY_TTL:
+            return cached[1]
+    cookies = official.dongchedi_cookies()
+    if not cookies.get(official.DCD_LOGIN_COOKIE):
+        raise platform_video.PlatformError("懂车帝视频要登录:素材库页点「登录懂车帝」")
+    jar = [{"name": k, "value": v, "domain": ".dongchedi.com", "path": "/"}
+           for k, v in cookies.items()]
+    try:
+        url = browser_fetch.capture_media(page_url, DCD_MEDIA_PATTERN, cookies=jar)
+    except browser_fetch.BrowserFetchError as exc:
+        raise platform_video.PlatformError(f"懂车帝视频页打不开({page_url[:60]}):"
+                                           f"{str(exc)[:120]}") from exc
+    if not url:
+        raise platform_video.PlatformError(f"懂车帝视频页没开始取流({page_url[:60]})")
+    got = Playable(url=url, referer=DCD_REFERER)
+    with _dcd_play_lock:
+        _dcd_play_cache[page_url] = (time.time(), got)
+    return got
+
+
+# --------------------------------------------------------------------------
 # 对外
 # --------------------------------------------------------------------------
 def videos(subject: str, *, errors: list[str] | None = None,
            limit: int = PER_SITE) -> list[platform_video.PlatformHit]:
-    """两个站的车系视频,汽车之家在前。"""
+    """三个站的车系视频:汽车之家、懂车帝、易车。"""
     out: list[platform_video.PlatformHit] = []
-    for name, fn in (("汽车之家", autohome_videos), ("易车", yiche_videos)):
+    for name, fn in (("汽车之家", autohome_videos), ("懂车帝", dongchedi_videos),
+                     ("易车", yiche_videos)):
         try:
             out += fn(subject, limit=limit, errors=errors)
         except Exception as exc:  # noqa: BLE001 - 一个站坏了只是少一路
@@ -308,7 +437,9 @@ def playable(page_url: str) -> Playable:
     except cooldown.Cooling as exc:
         raise platform_video.PlatformError(f"{site} 视频冷却中:{exc}") from exc
     try:
-        return _autohome_playable(page_url) if site == "autohome" else _yiche_playable(page_url)
+        resolve = {"autohome": _autohome_playable, "yiche": _yiche_playable,
+                   "dongchedi": _dongchedi_playable}[site]
+        return resolve(page_url)
     except platform_video.PlatformError:
         raise
     except Exception as exc:  # noqa: BLE001

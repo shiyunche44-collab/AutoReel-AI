@@ -649,7 +649,7 @@ class _SilentLogger:
 
 #: 国内视频站直连更快,且挂海外代理会导致 B 站 SESSDATA 风控 412 或掉回 480p
 _DIRECT_DOMAINS = ("bilibili.com", "b23.tv", "hdslb.com", "douyin.com", "ixigua.com",
-                   "autohome.com.cn", "yiche.com")
+                   "autohome.com.cn", "yiche.com", "dongchedi.com", "dcarvod.com")
 
 
 def _needs_proxy(url: str) -> bool:

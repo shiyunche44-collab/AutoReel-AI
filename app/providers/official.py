@@ -820,8 +820,21 @@ DCD_SEARCH_API = ("https://www.dongchedi.com/motor/searchapi/search_content/"
 
 def find_dongchedi_series(subject: str) -> str:
     """车型名 → 懂车帝车系 ID。走站内搜索接口,车系名与主体最接近的优先。"""
-    body = webassets._http_text(DCD_SEARCH_API.format(q=urllib.parse.quote(subject)),
-                                referer="https://www.dongchedi.com/")
+    url = DCD_SEARCH_API.format(q=urllib.parse.quote(subject))
+    cookies = dongchedi_cookies()
+    if cookies.get(DCD_LOGIN_COOKIE):
+        # 全站要登录了:不带登录 cookie 搜索接口回空
+        import httpx
+
+        try:
+            body = httpx.get(url, cookies=cookies, timeout=20, follow_redirects=True,
+                             headers={"User-Agent": webassets.BROWSER_UA,
+                                      "Referer": "https://www.dongchedi.com/"}).text
+        except Exception as exc:  # noqa: BLE001
+            log.warning("懂车帝搜索失败: %s", exc)
+            return ""
+    else:
+        body = webassets._http_text(url, referer="https://www.dongchedi.com/")
     found: list[tuple[str, str]] = []
 
     def _walk(node: Any) -> None:

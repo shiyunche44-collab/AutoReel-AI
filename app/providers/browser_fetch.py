@@ -331,6 +331,75 @@ def capture_json(page_url: str, url_pattern: str, *, timeout: int = 30) -> list[
     return hits
 
 
+#: 不存在的登录态文件:让会话从干净的上下文起步,不带 fetch 自己那份
+_EMPTY_STATE = "<none>"
+#: 页面里「开始播放」可能的按钮;都点不到就点视频本身
+PLAY_SELECTORS = ("xg-start", ".xgplayer-start", ".xgplayer-play", "video")
+
+
+def capture_media(page_url: str, url_pattern: str, *,
+                  cookies: list[dict[str, Any]] | None = None,
+                  timeout: int = 40, settle: float = 6.0) -> str:
+    """打开视频页,让页面自己取流,返回它请求的第一个媒体地址(URL 匹配 `url_pattern`)。
+
+    给「播放地址要页面里的签名接口现换」的站用(懂车帝):不调那个接口,只听页面的
+    媒体请求。`cookies` 是要带上的登录 cookie(playwright `add_cookies` 的格式)——
+    只加这个站的,整份登录态文件(带 localStorage 和别的站的 cookie)懂车帝反而认成没登录。拿不到返回空串;撞验证码抛 BrowserBlocked。
+    """
+    from ..publish import browser as publish_browser
+
+    if not config.BROWSER_FETCH:
+        raise BrowserUnavailable("BROWSER_FETCH=0,浏览器兜底已关闭")
+    host = host_of(page_url)
+    if is_blocked(host):
+        raise BrowserBlocked(f"{host} 在等人工过验证:python scripts/browser_unblock.py")
+    pattern = re.compile(url_pattern)
+    hits: list[str] = []
+
+    def _on_request(req: Any) -> None:
+        if req.resource_type == "media" and pattern.search(req.url):
+            hits.append(req.url)
+
+    with _lock:
+        _throttle(host)
+        try:
+            session = publish_browser.BrowserSession(
+                "fetch", headless=config.BROWSER_FETCH_HEADLESS,
+                storage=_EMPTY_STATE).__enter__()
+        except publish_browser.BrowserUnavailable as exc:
+            raise BrowserUnavailable(str(exc)) from exc
+        try:
+            if cookies:
+                session._context.add_cookies(cookies)
+            page = session.page
+            page.on("request", _on_request)
+            try:
+                page.goto(page_url, wait_until="domcontentloaded", timeout=timeout * 1000)
+            except Exception as exc:  # noqa: BLE001 - 超时也看看已经截到了什么
+                log.debug("视频页加载超时: %s", exc)
+            deadline = time.time() + settle
+            while not hits and time.time() < deadline:
+                page.wait_for_timeout(500)
+            if not hits:
+                for sel in PLAY_SELECTORS:
+                    try:
+                        page.click(sel, timeout=2000)
+                        break
+                    except Exception as exc:  # noqa: BLE001 - 这个按钮不在就试下一个
+                        log.debug("没有 %s: %s", sel, exc)
+                deadline = time.time() + settle
+                while not hits and time.time() < deadline:
+                    page.wait_for_timeout(500)
+            if not hits:
+                reason = looks_blocked(page.content())
+                if reason:
+                    mark_blocked(page_url, reason)
+                    raise BrowserBlocked(reason)
+        finally:
+            session.__exit__(None, None, None)
+    return hits[0] if hits else ""
+
+
 def unblock(url: str, *, timeout: int = 300) -> Path:
     """打开有头浏览器让人手动过验证码 / 登录,关窗后保存登录态并清掉这个站的拦截记录。"""
     from ..publish import browser as publish_browser

@@ -492,7 +492,8 @@ def platform_of(url: str) -> str:
     host = platform_video.domain_of(url)
     for key, name in (("bilibili", "bilibili"), ("b23.tv", "bilibili"), ("youtu", "youtube"),
                       ("douyin", "douyin"), ("ixigua", "douyin"), ("tiktok", "tiktok"),
-                      ("vimeo", "vimeo"), ("autohome", "autohome"), ("yiche", "yiche")):
+                      ("vimeo", "vimeo"), ("autohome", "autohome"), ("yiche", "yiche"),
+                      ("dongchedi", "dongchedi")):
         if key in host:
             return name
     return "web"
