@@ -1311,6 +1311,8 @@ vocab:
   official_markers: [汽车, motors, motor, auto]
   # 官方发布会回放:舞台讲解 + PPT + 官方渲染片,所说即所见
   launch_replays: true
+  # 车媒视频(汽车之家 / 易车车系视频):按车系归档不配错车,但带站点角标,当第三方补位
+  carmedia_videos: true
 
   # 概念动画模板:名字 → 什么时候用(进分镜提示词)。模板只画示意,数字全部来自 rows
   concept_scenes:

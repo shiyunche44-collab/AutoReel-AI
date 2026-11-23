@@ -117,6 +117,9 @@ MAX_SITE_SOURCES = 4
 #: 官方源到这个数后,第三方源最多再收几个(只当补位)
 OFFICIAL_ENOUGH_SOURCES = 4
 THIRD_PARTY_WITH_OFFICIAL = 3
+#: 车媒(汽车之家 / 易车)车系视频每个站最多取几条候选。它们占第三方名额,
+#: 排在平台关键词搜索之前;车媒补不满第三方名额时才去关键词搜
+MAX_CARMEDIA_SOURCES = 4
 #: 「确认是这台车」的视频秒数低于它,不等满 7 天就重新找源(每次至少隔这么久)
 CONFIRMED_VIDEO_TARGET = 180.0
 REDISCOVER_THIN_SECONDS = 6 * 3600
@@ -489,7 +492,7 @@ def platform_of(url: str) -> str:
     host = platform_video.domain_of(url)
     for key, name in (("bilibili", "bilibili"), ("b23.tv", "bilibili"), ("youtu", "youtube"),
                       ("douyin", "douyin"), ("ixigua", "douyin"), ("tiktok", "tiktok"),
-                      ("vimeo", "vimeo")):
+                      ("vimeo", "vimeo"), ("autohome", "autohome"), ("yiche", "yiche")):
         if key in host:
             return name
     return "web"

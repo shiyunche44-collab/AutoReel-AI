@@ -8,11 +8,12 @@ from pathlib import Path
 
 from ... import config
 from ...categories import Vocab
+from ...providers import carmedia_video, official, platform_video
 from ...providers import clips as clips_mod
-from ...providers import official, platform_video
 from .ingest import _add_still
 from .model import (
     MAX_AUTO_SOURCES,
+    MAX_CARMEDIA_SOURCES,
     MAX_LAUNCH_SOURCES,
     MAX_OFFICIAL_SOURCES,
     MAX_SITE_SOURCES,
@@ -71,7 +72,10 @@ def site_hits(subject: str, spec: dict[str, tuple[str, ...]], errors: list[str]
 def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
              max_sources: int = MAX_AUTO_SOURCES, tiktok_handles: Sequence[str] = (),
              spec: dict[str, tuple[str, ...]] | None = None) -> int:
-    """搜一轮新源加进池子。官网视频 → 官方号的视频 → 其余。返回新增的源数。"""
+    """搜一轮新源加进池子。返回新增的源数。
+
+    优先级:官网视频 → 品牌官方号 → 发布会回放(单独计数)→ 车媒车系视频(汽车之家 /
+    易车)→ 平台关键词搜索。关键词搜索是最后的兜底:车媒补不满第三方名额时才搜。"""
     subject = lib.subject
     vocab = vocab_of(lib)
     en = english_name(subject, aliases)
@@ -88,16 +92,7 @@ def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
     if tiktok_handles and "tiktok" in config.MEDIA_PLATFORMS:
         hits += official.tiktok_official(subject, tiktok_handles, names=[en],
                                          aliases=aliases, errors=errors)
-    zh_q, en_q = discovery_queries(subject, en, vocab)
-    zh_platforms = [p for p in config.MEDIA_PLATFORMS if p == "bilibili"]
-    en_platforms = [p for p in config.MEDIA_PLATFORMS if p in ("youtube", "tiktok")]
-    for q in zh_q:
-        hits += platform_video.search(q, platforms=zh_platforms, errors=errors)
-    for q in en_q:
-        hits += platform_video.search(q, platforms=en_platforms, errors=errors)
-    for h in hits:
-        h.official = h.official or bool(aliases and platform_video.is_official(
-            h, aliases, markers=vocab.official_markers))
+    _mark_official(hits, aliases, vocab)
     launch: list[platform_video.PlatformHit] = []
     if vocab.launch_replays:
         # 官网回放页排最前:1080p、无水印,不受 B 站访客 480p 限制
@@ -109,8 +104,11 @@ def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
         except Exception as exc:  # noqa: BLE001 - 找不到回放只是少一路
             errors.append(f"发布会回放查找失败:{str(exc)[:120]}")
     launch_urls = {normalise_url(h.url) for h in launch}
+    media = (carmedia_video.videos(subject, errors=errors, limit=MAX_CARMEDIA_SOURCES)
+             if vocab.carmedia_videos else [])
     ranked = [*_dedupe_hits(site),
               *rank_sources(_dedupe_hits(hits), subject, names=[en], vocab=vocab)]
+    media_ranked = rank_sources(_dedupe_hits(media), subject, names=[en], vocab=vocab)
 
     # 官方源和第三方源分开计数:官方的先收满,第三方只补位
     auto = [s for s in lib.sources if s.added_by == "auto"]
@@ -129,11 +127,20 @@ def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
     other_cap = max_sources if separate else max(0, max_sources - n_official)
     if n_official >= OFFICIAL_ENOUGH_SOURCES:
         other_cap = min(other_cap, THIRD_PARTY_WITH_OFFICIAL)
-    for h in (h for h in ranked if not h.official):
+    # 第三方名额先给车媒,补不满才去平台关键词搜
+    have = {s.url for s in lib.sources}
+    fresh_media = [h for h in media_ranked if normalise_url(h.url) not in have]
+    third: list[platform_video.PlatformHit] = list(fresh_media)
+    if n_other + len(fresh_media) < other_cap:
+        third += keyword_hits(subject, en, aliases, vocab, errors)
+    for h in third:
         if n_other >= other_cap:
             break
         got = lib.add_source(_source_of(h))
-        n_other += got
+        if h.official:
+            n_official += got
+        else:
+            n_other += got
         added += got
     # 发布会回放单独计数:官方号已经收满了也要给它留位置
     for src in lib.sources:
@@ -151,6 +158,28 @@ def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
                 src.kind = "launch"
     lib.discovered_at = time.time()
     return added
+
+
+def _mark_official(hits: Iterable[platform_video.PlatformHit], aliases: Sequence[str],
+                   vocab: Vocab) -> None:
+    for h in hits:
+        h.official = h.official or bool(aliases and platform_video.is_official(
+            h, aliases, markers=vocab.official_markers))
+
+
+def keyword_hits(subject: str, en: str, aliases: Sequence[str], vocab: Vocab,
+                 errors: list[str]) -> list[platform_video.PlatformHit]:
+    """兜底:B 站 / YouTube / TikTok 按"宣传片 / 实拍"等词搜到的视频,已过滤排序。"""
+    zh_q, en_q = discovery_queries(subject, en, vocab)
+    zh_platforms = [p for p in config.MEDIA_PLATFORMS if p == "bilibili"]
+    en_platforms = [p for p in config.MEDIA_PLATFORMS if p in ("youtube", "tiktok")]
+    hits: list[platform_video.PlatformHit] = []
+    for q in zh_q:
+        hits += platform_video.search(q, platforms=zh_platforms, errors=errors)
+    for q in en_q:
+        hits += platform_video.search(q, platforms=en_platforms, errors=errors)
+    _mark_official(hits, aliases, vocab)
+    return rank_sources(_dedupe_hits(hits), subject, names=[en], vocab=vocab)
 
 
 def _source_of(h: platform_video.PlatformHit) -> Source:

@@ -62,6 +62,14 @@ def _no_machine_review(monkeypatch):
     monkeypatch.setattr(config, "TEAM_MACHINE_REVIEW", False)
 
 
+@pytest.fixture(autouse=True)
+def _no_carmedia_videos(monkeypatch):
+    """素材池找源会去汽车之家 / 易车列车系视频(联网);默认返回空,要测的自己打桩。"""
+    from app.providers import carmedia_video
+
+    monkeypatch.setattr(carmedia_video, "videos", lambda *a, **k: [])
+
+
 @pytest.fixture()
 def job_runner(tmp_path, monkeypatch):
     """临时库 + 跑起来的后台任务执行器(`app/jobs.py`)。用完停掉,库重置。"""

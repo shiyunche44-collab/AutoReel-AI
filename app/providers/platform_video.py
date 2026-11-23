@@ -648,7 +648,8 @@ class _SilentLogger:
 
 
 #: 国内视频站直连更快,且挂海外代理会导致 B 站 SESSDATA 风控 412 或掉回 480p
-_DIRECT_DOMAINS = ("bilibili.com", "b23.tv", "hdslb.com", "douyin.com", "ixigua.com")
+_DIRECT_DOMAINS = ("bilibili.com", "b23.tv", "hdslb.com", "douyin.com", "ixigua.com",
+                   "autohome.com.cn", "yiche.com")
 
 
 def _needs_proxy(url: str) -> bool:
@@ -779,12 +780,27 @@ def _ffmpeg_on_path(ffmpeg_dir: Path) -> None:
         os.environ["PATH"] = str(ffmpeg_dir) + os.pathsep + current
 
 
-def _ytdlp_extract(url: str, *, flat: bool = False) -> dict[str, Any]:
+def _resolve(url: str) -> tuple[str, str, dict[str, Any]]:
+    """车媒视频页(汽车之家 / 易车)换成当下的播放直链、该带的 Referer 和页面给的元数据
+    (标题、时长:直链 mp4 解析不出这些);别的地址原样返回。
+    直链带时效签名,源里存的是视频页,每次下载前现换。"""
+    from . import carmedia_video  # 车媒模块要用本模块的 PlatformHit,只能延迟导入
+
+    if not carmedia_video.is_carmedia(url):
+        return url, "", {}
+    got = carmedia_video.playable(url)
+    meta = {k: v for k, v in (("title", got.title), ("duration", got.duration)) if v}
+    return got.url, got.referer, meta
+
+
+def _ytdlp_extract(url: str, *, flat: bool = False, referer: str = "") -> dict[str, Any]:
     try:
         from yt_dlp import YoutubeDL
     except ImportError as exc:
         raise PlatformError("未安装 yt-dlp:pip install yt-dlp") from exc
     opts = _base_opts(url)
+    if referer:
+        opts["http_headers"] = {**opts["http_headers"], "Referer": referer}
     opts["skip_download"] = True
     if flat:
         opts["extract_flat"] = "in_playlist"
@@ -801,7 +817,9 @@ def _ytdlp_flat_urls(query: str) -> list[str]:
 def probe(url: str) -> dict[str, Any]:
     """取单条视频的完整元数据(时长、标题、上传者)。失败抛 PlatformError。"""
     try:
-        return _ytdlp_extract(url)
+        direct, referer, meta = _resolve(url)
+        info = _ytdlp_extract(direct, referer=referer)
+        return {**info, **meta}  # 直链的标题是文件名,页面给的更准
     except PlatformError:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -835,7 +853,10 @@ def download_segment(url: str, dest: str | Path, *, start: float, seconds: float
     for old in dest.parent.glob(stem.name + ".*"):
         old.unlink(missing_ok=True)
 
+    url, referer, _ = _resolve(url)
     opts = _base_opts(url)
+    if referer:
+        opts["http_headers"] = {**opts["http_headers"], "Referer": referer}
     opts.update({
         "format": FORMAT,
         "format_sort": FORMAT_SORT,
