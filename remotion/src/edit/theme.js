@@ -1,4 +1,4 @@
-// 剪辑 v2 共用的字体、描边、字宽估算、数字拆分等小工具(classic 与 commercial 两套包装都用)。
+// 剪辑 v2 共用的字体、描边、字宽估算、数字拆分等小工具。
 import { Easing, interpolate, spring, staticFile } from "remotion";
 
 // EditFont = EDIT_V2_FONT_FILE 指定的字体(合成时嵌入);没配就按顺序找系统里的粗黑体
@@ -6,7 +6,6 @@ export const FONT = '"EditFont","Noto Sans SC Black","Source Han Sans SC Heavy",
   + '"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif';
 export const YELLOW = "#FFE14D";
 
-export const TRANS = 0.28; // classic 转场时长(秒)
 export const ease = Easing.bezier(0.16, 1, 0.3, 1);
 export const easeInOut = Easing.bezier(0.45, 0, 0.55, 1);
 export const clamp01 = (x) => Math.max(0, Math.min(1, x));

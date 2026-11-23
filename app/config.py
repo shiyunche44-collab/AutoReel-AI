@@ -43,7 +43,7 @@ PORTRAIT = "9:16"
 ASPECTS: tuple[str, ...] = (LANDSCAPE, PORTRAIT)
 
 #: 两种画幅的成片像素尺寸。**短边都是 1080** —— 叠加层字号按短边推导,
-#: 所以横竖两版的字号完全一致,变的只是排布(见 `pipeline/overlays.py`)。
+#: 所以横竖两版的字号完全一致,变的只是排布(见 `pipeline/aspect.py` 和 Remotion 的版面网格)。
 LANDSCAPE_SIZE = (1920, 1080)
 PORTRAIT_SIZE = (1080, 1920)
 
@@ -402,20 +402,6 @@ def sfx_on(look_wants: bool) -> bool:
 #: 成片统一调色(轻微对比 / 饱和 + 极轻颗粒),抹平官方片、第三方片、静图之间的色差。
 #: 没在真实成片上对比过观感,默认关;GRADE_ENABLED=1 开
 GRADE_ENABLED = os.getenv("GRADE_ENABLED", "0") == "1"
-#: 剪辑 v2(统一时间线 + Remotion 主合成,见 docs/edit-v2.md)对哪些画幅生效。
-EDIT_V2_MODES = ("off", "portrait", "landscape", "all")
-
-
-def edit_v2_mode() -> str:
-    """`EDIT_V2`:off / portrait / landscape / all。每次调用现读环境变量(测试和试片脚本临时改它)。
-
-    旧写法 1 / true / on 等于 portrait(竖屏试点时期),both 等于 all,认不出的值按 off。"""
-    raw = os.getenv("EDIT_V2", "off").strip().lower()
-    raw = {"1": "portrait", "true": "portrait", "on": "portrait", "both": "all",
-           "0": "off", "false": "off", "": "off"}.get(raw, raw)
-    return raw if raw in EDIT_V2_MODES else "off"
-
-
 #: 剪辑 v2 的默认字体(`scripts/fetch_fonts.py` 下到 data/fonts/;SIL OFL,可商用)。
 #: `EDIT_V2_FONT_FILE` 优先
 EDIT_FONT_DEFAULT_NAME = "NotoSansSC-Black.otf"
@@ -456,13 +442,9 @@ COVER_AI_CAR_CANDIDATES = max(1, int(os.getenv("COVER_AI_CAR_CANDIDATES", "4") o
 COVER_BRAND = os.getenv("COVER_BRAND", "").strip()
 #: 片尾卡:成片末尾接一张静态结尾卡(行动号召 + 账号署名),旁白已经说完,BGM 托底并淡出。
 #: 加在旁白之后,不动前面任何一拍的时间。默认关;OUTRO_ENABLED=1 开
-#: 片头品牌条:前几秒左上角叠一枚署名小标(不另加一段、不占时长)。默认关;INTRO_ENABLED=1 开
-INTRO_ENABLED = os.getenv("INTRO_ENABLED", "0") == "1"
-#: 虚拟主持人「柒哥」:成片角落常驻一个 Q版形象,嘴型跟着旁白动(见 pipeline/host.py)。
-#: 素材在 app/assets/host/<HOST_ID>/,由 scripts/host_sprites.py 生成;还要当前 look 开了 host。HOST_ENABLED=0 关
+#: 虚拟主持人「柒哥」的贴图(见 pipeline/host.py):封面署名旁放头肩像。HOST_ENABLED=0 关
 HOST_ENABLED = os.getenv("HOST_ENABLED", "1") != "0"
 HOST_ID = os.getenv("HOST_ID", "qige").strip() or "qige"
-INTRO_SECONDS = float(os.getenv("INTRO_SECONDS", "2.5"))
 OUTRO_ENABLED = os.getenv("OUTRO_ENABLED", "0") == "1"
 OUTRO_SECONDS = float(os.getenv("OUTRO_SECONDS", "2.5"))
 OUTRO_TEXT = os.getenv("OUTRO_TEXT", "关注我,看更多真实数据解读").strip()
@@ -677,6 +659,9 @@ RETIRED_ENV_KEYS: dict[str, str] = {
     "EDIT_V2_RERANK": "剪辑取材由 Claude 看图钉选",
     "TEAM_AUTO_GATES": "门禁只由用户在对话里放行",
     "TEAM_HOLD_RETRY_MINUTES": "门禁只由用户在对话里放行",
+    "EDIT_V2": "Remotion 主合成是唯一的合成路径(剪辑重构阶段 1)",
+    "INTRO_ENABLED": "片头品牌条随旧合成退役",
+    "INTRO_SECONDS": "片头品牌条随旧合成退役",
 }
 
 

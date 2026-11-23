@@ -57,12 +57,12 @@ def test_blockers_pass_between_advice_and_block_line():
     assert rhythm.blockers(specs) == []
 
 
-def test_blockers_stop_broll_heavy_storyboard_before_tts():
+def test_blockers_stop_broll_heavy_storyboard_before_tts(photo_first):
     specs = [_spec(i, "broll") if i % 2 == 0 else _panel(i, f"f_{i}") for i in range(10)]
     assert any("拦截线" in m for m in rhythm.blockers(specs, timed=False))
 
 
-def test_blockers_stop_long_quiet_gap_only_when_timed():
+def test_blockers_stop_long_quiet_gap_only_when_timed(photo_first):
     specs = [_panel(0, "f_0"), _spec(1, "broll", duration=13.0, overlay=None),
              _panel(2, "f_2"), _panel(3, "f_3"), _panel(4, "f_4")]
     assert any("没有画面变化" in m for m in rhythm.blockers(specs))
@@ -70,7 +70,7 @@ def test_blockers_stop_long_quiet_gap_only_when_timed():
     assert not any("没有画面变化" in m for m in rhythm.blockers(specs, timed=False))
 
 
-def test_blockers_stop_five_identical_beats_in_a_row():
+def test_blockers_stop_five_identical_beats_in_a_row(photo_first):
     specs = [_panel(i, "f_1") for i in range(5)] + [_panel(5, "f_9")]
     assert any("连续" in m for m in rhythm.blockers(specs, timed=False))
 
@@ -86,7 +86,7 @@ def test_short_beats_keep_the_gap_small():
     assert rhythm.max_change_gap(specs) <= rhythm.MAX_CHANGE_GAP
 
 
-def test_same_layout_with_same_rows_is_not_a_change():
+def test_same_layout_with_same_rows_is_not_a_change(photo_first):
     """两拍画面一模一样 = 观众看不出换了一屏,间隔要算进去。"""
     ov = {"kind": "panel", "rows": [{"label": "续航", "values": ["643公里"], "fact_id": "f_1"}]}
     specs = [_spec(0, "panel", duration=5.0, overlay=dict(ov)),
@@ -107,7 +107,7 @@ def test_concept_animation_counts_as_always_changing():
     assert rhythm.max_change_gap(specs) <= rhythm.MAX_CHANGE_GAP
 
 
-def test_problems_reports_broll_over_cap():
+def test_problems_reports_broll_over_cap(photo_first):
     specs = [_spec(i, "broll" if i < 5 else "panel", duration=5.0) for i in range(10)]
     problems = rhythm.problems(specs)
     assert any("broll" in p for p in problems)
@@ -347,11 +347,14 @@ def _card(tag: str) -> dict:
 def _accent_pixels(path) -> int:
     from PIL import Image
 
+    from app.pipeline import looks
+
+    ar, ag, ab = looks.current().card_accent[:3]
     with Image.open(path) as im:
         im = im.convert("RGB")
         colors = im.getcolors(maxcolors=1 << 24) or []
         return sum(n for n, (r, g, b) in colors
-                   if abs(r - 77) < 30 and abs(g - 163) < 30 and abs(b - 255) < 30)
+                   if abs(r - ar) < 30 and abs(g - ag) < 30 and abs(b - ab) < 30)
 
 
 def test_card_draws_the_basis_tag_next_to_the_parameter(tmp_path):
@@ -469,7 +472,7 @@ def _opinion_run(profile, n=6):
     return specs, segs
 
 
-def test_keyword_beats_break_up_a_quiet_run_without_echoing_narration():
+def test_keyword_beats_break_up_a_quiet_run_without_echoing_narration(photo_first):
     p = load_profile("auto_long")
     specs, segs = _opinion_run(p)
     llm = _KwLLM({"能量密度": "代价:能量密度",

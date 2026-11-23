@@ -74,7 +74,7 @@ def test_each_cut_picks_footage_for_its_own_clause():
     # 换章 whip + 章节标牌
     first_body = next(c for c in tl.clips if c.beat == 1)
     assert first_body.transition == "whip"
-    assert any(o.type == "chapter" and o.props["name"] == "外观" for o in tl.overlays)
+    assert any(o.type == "chapter_card" and o.props["name"] == "外观" for o in tl.overlays)
     # 视频轨首尾相接、铺满全片
     assert tl.clips[-1].start + tl.clips[-1].dur == pytest.approx(tl.duration, abs=0.01)
     for x, y in zip(tl.clips, tl.clips[1:], strict=False):
@@ -96,8 +96,8 @@ def test_prerendered_beats_are_whole_and_zoomed_and_overlays_carried():
     assert after.transition == "zoom"
     stat = next(o for o in tl.overlays if o.type == "stat")
     assert stat.start == pytest.approx(9.0) and stat.props["value"] == "620km" and stat.props["at"] == 1.0
-    panel = next(o for o in tl.overlays if o.type == "panel")
-    assert panel.props["rows"][0] == {"label": "电池", "value": "68.8kWh", "basis": "", "at": None}
+    # 一行的面板:带数字的行上大字(和大数字隔不到 6 秒时让给大数字)
+    assert not any(o.type == "panel" for o in tl.overlays)
 
 
 def test_missing_footage_falls_back_to_beat_slice():
@@ -115,15 +115,6 @@ def test_outro_appended(monkeypatch):
     assert tl.clips[-1].src == "/o.mp4" and tl.clips[-1].kind == "beat"
 
 
-def test_enabled_flag(monkeypatch):
-    monkeypatch.setenv("EDIT_V2", "1")
-    assert edl.enabled(True) and not edl.enabled(False)
-    monkeypatch.setenv("EDIT_V2", "all")
-    assert edl.enabled(False)
-    monkeypatch.delenv("EDIT_V2")
-    assert not edl.enabled(True)
-
-
 def test_hook_tail_shorter_than_min_shot_is_absorbed():
     tl = edl.build_timeline([_spec(0, 3.3, layout="hook")], [], size=(1080, 1920), fps=30,
                             pick=_picker([]), beat_files={})
@@ -132,18 +123,12 @@ def test_hook_tail_shorter_than_min_shot_is_absorbed():
 
 
 def test_first_highlight_beat_does_not_double_its_keyword_under_the_hook():
-    # 首拍是 highlight:开场大字用了它的词，同一个词的贴纸不能同时压上去
-    short = edl.build_timeline([_spec(0, 3.0, layout="highlight", overlay={"lines": ["单挡够用"]}),
-                                _spec(1, 4.0)], [], size=(1080, 1920), fps=30,
-                               pick=_picker([]), beat_files={})
-    assert [o.type for o in short.overlays if o.start < 3.0] == ["hook"]
-    # 首拍够长：贴纸挪到大字之后
-    long = edl.build_timeline([_spec(0, 6.0, layout="highlight", overlay={"lines": ["单挡够用"]})],
-                              [], size=(1080, 1920), fps=30, pick=_picker([]), beat_files={})
-    hook = next(o for o in long.overlays if o.type == "hook")
-    kw = next(o for o in long.overlays if o.type == "keyword")
-    assert kw.start == pytest.approx(hook.start + hook.dur)
-    assert kw.start + kw.dur == pytest.approx(6.0)
+    # 首拍是 highlight:开场大字用了它的词,同一个词的大字不再压上去
+    for dur in (3.0, 6.0):
+        tl = edl.build_timeline([_spec(0, dur, layout="highlight", overlay={"lines": ["单挡够用"]}),
+                                 _spec(1, 4.0)], [], size=(1080, 1920), fps=30,
+                                pick=_picker([]), beat_files={})
+        assert [o.type for o in tl.overlays if o.start < dur] == ["hook"]
 
 
 def test_card_beats_become_remotion_cards_with_footage():
@@ -165,24 +150,6 @@ def test_card_beats_become_remotion_cards_with_footage():
     assert [c.kind for c in tl.clips if c.beat == 2] == ["beat"]
 
 
-def test_punch_times_skip_hook_busy_and_respect_gap():
-    specs = [_spec(0, 4.0), _spec(1, 6.0, layout="stat", chapter="b",
-                                  overlay={"kind": "stat", "label": "x", "value": "9秒"}),
-             _spec(2, 8.0, chapter="c")]
-
-    def cue(t):
-        return {"start": t, "end": t + 1, "words": [{"text": "x", "hot": False, "start": t},
-                                                     {"text": "620km", "hot": True, "start": t + 0.2}]}
-
-    caps = [cue(1.0), cue(5.0), cue(10.5), cue(11.5), cue(14.0)]
-    tl = edl.build_timeline(specs, [], size=(1080, 1920), fps=30, pick=_picker([]),
-                            beat_files={}, captions=caps)
-    # 1.2 在钩子段、5.2 在大数字期间、11.7 离 10.7 太近
-    assert tl.punches == [10.7, 14.2]
-    back = edl.Timeline.from_props(tl.to_props())
-    assert back.punches == tl.punches
-
-
 def test_short_tail_piece_is_merged_into_previous():
     def pick(spec, seconds, text, role):
         return [{"kind": "video", "path": "/a.mp4", "start": 0, "length": seconds - 0.1},
@@ -196,28 +163,21 @@ def test_short_tail_piece_is_merged_into_previous():
 
 
 # --------------------------------------------------------------------------
-# commercial 包装
+# 博主风包装
 # --------------------------------------------------------------------------
 def _commercial(specs, cues, log=None, size=(1920, 1080), **kw):
     return edl.build_timeline(specs, cues, size=size, fps=30, pick=_picker([] if log is None else log),
-                              beat_files={}, title="标题", style="commercial", **kw)
+                              beat_files={}, title="标题", **kw)
 
 
-def test_commercial_keeps_cuts_and_picks_but_swaps_packaging():
+def test_packaging_uses_chapter_cards_and_headlines():
     specs = [_spec(0, 3.0, layout="hook", overlay={"lines": ["2秒破百?"]}),
              _spec(1, 6.0, chapter="外观"),
              _spec(2, 5.0, layout="highlight", chapter="外观", overlay={"lines": ["15分钟补620公里", "快"]})]
     cues = [_cue(0, 0.0, 3.0, "它两秒破百", 0),
             _cue(1, 3.0, 9.0, "前脸是封闭式格栅,侧面线条很低趴,尾灯是贯穿式", 1),
             _cue(2, 9.0, 14.0, "十五分钟补六百二十公里", 2)]
-    classic_log: list = []
-    commercial_log: list = []
-    classic = edl.build_timeline(specs, cues, size=(1920, 1080), fps=30, pick=_picker(classic_log),
-                                 beat_files={}, title="标题")
-    tl = _commercial(specs, cues, commercial_log)
-    # 下刀和取材与 classic 一样:包装风格不动剪辑
-    assert [(c.start, c.dur, c.key) for c in tl.clips] == [(c.start, c.dur, c.key) for c in classic.clips]
-    assert commercial_log == classic_log
+    tl = _commercial(specs, cues)
     types = {o.type for o in tl.overlays}
     assert "chapter_card" in types and "headline" in types and "hook" in types
     assert not types & {"keyword", "chapter", "panel"}
@@ -226,23 +186,22 @@ def test_commercial_keeps_cuts_and_picks_but_swaps_packaging():
     head = next(o for o in tl.overlays if o.type == "headline")
     assert head.props["lines"] == ["15分钟补620公里", "快"] and head.start == pytest.approx(9.1)
     assert edl.HEADLINE_MIN <= head.dur <= edl.HEADLINE_MAX
-    # 不做冲击推;视频缓推、不再按刀序号交替推拉
-    assert tl.punches == []
-    assert {c.motion for c in tl.clips} == {edl.MOTION_VIDEO_COMMERCIAL}
+    # 视频缓推、不按刀序号交替推拉
+    assert {c.motion for c in tl.clips} == {edl.MOTION_VIDEO}
     assert tl.clips[0].transition == "flash"
     assert next(c for c in tl.clips if c.beat == 1).transition == "whip"
 
 
-def test_commercial_still_pushes_slowly():
+def test_still_pushes_slowly():
     def pick(spec, seconds, text, role):
         return [{"kind": "still", "path": "/m/a.jpg", "item_id": "s"}]
 
     tl = edl.build_timeline([_spec(0, 4.0)], [_cue(0, 0.0, 4.0, "看看这台车", 0)], size=(1920, 1080),
-                            fps=30, pick=pick, beat_files={}, style="commercial")
-    assert {c.motion for c in tl.clips} == {edl.MOTION_STILL_COMMERCIAL}
+                            fps=30, pick=pick, beat_files={})
+    assert {c.motion for c in tl.clips} == {edl.MOTION_STILL}
 
 
-def test_commercial_panel_becomes_chart_or_headline():
+def test_panel_becomes_chart_or_headline():
     rows3 = [{"label": "续航", "values": ["835km"], "at": 0.5}, {"label": "功率", "values": ["5.2C"]},
              {"label": "补能", "values": ["620km"], "basis": "厂商口径"}]
     rows1 = [{"label": "车身", "values": ["中大型"]}, {"label": "轴距", "values": ["3000mm"], "at": 1.0}]
@@ -261,7 +220,7 @@ def test_commercial_panel_becomes_chart_or_headline():
     assert head.start == pytest.approx(9.0 + 1.0 - 0.15)
 
 
-def test_commercial_stat_is_kept_and_headlines_are_spaced():
+def test_stat_is_kept_and_headlines_are_spaced():
     hl = {"lines": ["一句判断"]}
     specs = [_spec(0, 6.0, chapter="开场"),                                    # 0:钩子大标题
              _spec(1, 3.0, layout="highlight", chapter="开场", overlay=hl),   # 6.1:前后都够远
@@ -301,13 +260,6 @@ def test_space_headlines_drops_chapter_card_under_stat_or_chart():
     ])
     assert [o.props["n"] for o in out if o.type == "chapter_card"] == [4]
     assert [o.type for o in out].count("stat") == 2 and [o.type for o in out].count("card") == 1
-
-
-def test_classic_style_unchanged_by_default():
-    specs = [_spec(0, 4.0, chapter="开场"), _spec(1, 4.0, layout="highlight", chapter="外观",
-                                                   overlay={"lines": ["关键词"]})]
-    tl = edl.build_timeline(specs, [], size=(1920, 1080), fps=30, pick=_picker([]), beat_files={})
-    assert {o.type for o in tl.overlays} == {"chapter", "keyword"}
 
 
 # --------------------------------------------------------------------------

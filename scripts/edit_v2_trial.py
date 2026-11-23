@@ -4,7 +4,6 @@
     python -I scripts/edit_v2_trial.py                   # 自动挑最近一条
     python -I scripts/edit_v2_trial.py p_xxxxxxxxxxxx    # 指定项目
     python -I scripts/edit_v2_trial.py --landscape       # 试横屏(自动挑 / --list 都换成横屏项目)
-    python -I scripts/edit_v2_trial.py p_xxx --look commercial  # 换个视觉包试(默认用项目自己的)
 
 不改项目状态、不覆盖原成片:新片写成项目目录下的 `output_v2_trial.mp4`,
 对比图写成 `_edit/compare.jpg`(上排旧成片、下排新成片,同一时刻各取一帧)。

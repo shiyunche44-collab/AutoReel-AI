@@ -36,8 +36,28 @@ def _isolated_audio_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TEAM_MECHANISM_DURATION", 240)
     monkeypatch.setattr(config, "TEAM_WEEK_PLAN",
                         ("model", "band", "model", "topic", "model", "band", "topic"))
-    # .env 开启 EDIT_V2=all 时,普通单测仍走默认轻量合成,避免拉起 Remotion;专门的测试自己 setenv
-    monkeypatch.setenv("EDIT_V2", "off")
+
+
+@pytest.fixture(autouse=True)
+def _no_remotion(monkeypatch):
+    """Remotion 是唯一的合成器,但单测不拉起 node:`render_video` 换成 ffmpeg 出一段同尺寸的黑场,
+    混音、合流、解码检查照常走真的。专门测 Remotion 的测试(verify_*)自己调真的。"""
+    import subprocess
+
+    from app import config
+    from app.pipeline.edit import render as edit_render
+
+    def fake(tl, work, *, preview=False):
+        work.mkdir(parents=True, exist_ok=True)
+        w, h = (tl.width // 2, tl.height // 2) if preview else (tl.width, tl.height)
+        w, h = w - w % 2, h - h % 2
+        out = work / f"{'preview' if preview else 'video'}_stub.mp4"
+        subprocess.run([str(config.FFMPEG_PATH), "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"color=c=black:s={w}x{h}:r={tl.fps}:d={tl.duration:.3f}",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(out)], check=True)
+        return out
+
+    monkeypatch.setattr(edit_render, "render_video", fake)
 
 
 @pytest.fixture(autouse=True)
@@ -107,3 +127,16 @@ def wait_until(cond, timeout: float = 5.0) -> bool:
             return True
         time.sleep(0.02)
     return cond()
+
+
+@pytest.fixture()
+def photo_first():
+    """老排法:静图和视频同档、节奏按 broll 拍数管(`Look.video_first=False`)。
+
+    博主风默认视频优先;这些测试守的是关掉它时的排序 / 节奏规则(规则还在,只是没有视觉包再用)。"""
+    import dataclasses
+
+    from app.pipeline import looks
+
+    with looks.use(dataclasses.replace(looks.current(), video_first=False)) as lk:
+        yield lk

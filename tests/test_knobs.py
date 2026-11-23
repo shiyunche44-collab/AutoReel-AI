@@ -81,7 +81,7 @@ def test_look_experiments_cannot_leave_the_default(fresh_db):
 
     variety.plan = lambda dim=None: {"dimension": "look", "value": "blueprint"} if dim == "look" else None
     try:
-        assert looks.pick("p1") == "lite"
+        assert looks.pick("p1") == looks.DEFAULT
     finally:
         variety.plan = None
 

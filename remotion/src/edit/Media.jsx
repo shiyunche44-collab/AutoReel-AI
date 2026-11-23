@@ -1,10 +1,10 @@
-// 素材带里的一刀:运镜(推拉 / 平移 / 缓推)、转场、主体对准、嵌入字体。classic 与 commercial 共用。
+// 素材带里的一刀:运镜(缓推 / 慢推)、转场、主体对准、嵌入字体。
 import React, { useEffect, useState } from "react";
 import {
-  AbsoluteFill, Img, OffthreadVideo, interpolate, staticFile, useCurrentFrame,
+  AbsoluteFill, Img, OffthreadVideo, staticFile, useCurrentFrame,
   continueRender, delayRender,
 } from "remotion";
-import { TRANS, clamp01, ease, easeInOut, src } from "./theme.js";
+import { clamp01, ease, easeInOut, src } from "./theme.js";
 
 // 竖屏版面网格(相对高度)。底部 ~20% 和右侧一列会被抖音的文案 / 按钮盖住,字和数据都不放那里
 export const grid = (w, h) => {
@@ -27,13 +27,11 @@ export const useEmbeddedFont = (file) => {
   }, [file, handle]);
 };
 
-// 运镜。classic:推 / 拉 / 平移,线性;commercial:视频 ≤3% 缓推(drift)、静图朝主体慢推(push_slow),缓动
+// 运镜:视频 ≤3% 缓推(drift)、静图朝主体慢推(push_slow),缓动。
+// 老时间线里的 push / pull / pan_* 一律按 drift 画(edit_timeline.json 重合成时会遇到)
 export const motionTransform = (motion, p) => {
   switch (motion) {
-    case "push": return `scale(${interpolate(p, [0, 1], [1.0, 1.12])})`;
-    case "pull": return `scale(${interpolate(p, [0, 1], [1.12, 1.0])})`;
-    case "pan_l": return `scale(1.16) translateX(${interpolate(p, [0, 1], [3.5, -3.5])}%)`;
-    case "pan_r": return `scale(1.16) translateX(${interpolate(p, [0, 1], [-3.5, 3.5])}%)`;
+    case "push": case "pull": case "pan_l": case "pan_r":
     case "drift": return `scale(${1 + 0.03 * easeInOut(p)})`;
     case "push_slow": return `scale(${1.03 + 0.09 * easeInOut(p)})`;
     default: return "none";
@@ -41,25 +39,14 @@ export const motionTransform = (motion, p) => {
 };
 
 // ------------------------------------------------------------------ 转场
-// commercial 的 whip:前一刀最后 WHIP/2 秒带水平动态模糊甩出去,后一刀前 WHIP/2 秒甩进来,
+// 换章 whip:前一刀最后 WHIP/2 秒带水平动态模糊甩出去,后一刀前 WHIP/2 秒甩进来,
 // 方向按换章次序交替;模糊用 SVG 的单向高斯(CSS blur 只能各向同性)
 export const WHIP = 0.24;
 const WHIP_SHIFT = 9; // %:位移不大,主要靠模糊;放大 1.2 盖住边
 const ZOOM_IN = 0.26;
 
-const transitionStyle = (kind, t) => {
-  // classic。t:进入这一刀后的秒数
-  if (t >= TRANS || kind === "cut" || kind === "flash") return {};
-  const p = ease(Math.min(1, t / TRANS));
-  if (kind === "whip") {
-    return { transform: `translateX(${(1 - p) * 60}%)`, filter: `blur(${(1 - p) * 18}px)` };
-  }
-  // zoom(拍与拍之间)按硬切处理:放大 + 淡入像 PPT 的缩放切换(2026-11-23 用户反馈)
-  return {};
-};
-
-// commercial:返回 { style, blur };blur 是这一帧的水平模糊像素(0 = 不用滤镜)
-const commercialMove = (clip, t, dur, width) => {
+// 运镜之外的转场位移:返回 { style, blur };blur 是这一帧的水平模糊像素(0 = 不用滤镜)
+const transitionMove = (clip, t, dur, width) => {
   const half = WHIP / 2;
   const maxBlur = width * 0.045;
   if (clip.transition === "whip" && t < half) {
@@ -112,31 +99,11 @@ export const Media = ({ clip, fps, cover = true, box = null }) => {
   );
 };
 
-// classic:换章 whip 带一点白。首刀(start 0)的 flash 不画:前面没有画面,白闪就是
-// 从纯白淡入,第 0 帧整张白,信息流首帧 / 自动截图像坏片
-const Flash = ({ clip, fps, commercial }) => {
-  const frame = useCurrentFrame();
-  if (clip.start <= 0) return null;
-  if (clip.transition !== "flash" && (commercial || clip.transition !== "whip")) return null;
-  const peak = clip.transition === "flash" ? 1 : 0.35;
-  const o = interpolate(frame / fps, [0, 0.22], [peak, 0], { extrapolateRight: "clamp" });
-  return <AbsoluteFill style={{ background: "#fff", opacity: o }} />;
-};
-
-export const BandClip = ({ clip, fps, box = null, commercial = false, width = 1920 }) => {
+// 首刀的 flash 不画白闪(第 0 帧整张白,信息流首帧 / 自动截图像坏片),按硬切处理
+export const BandClip = ({ clip, fps, box = null, width = 1920 }) => {
   const frame = useCurrentFrame();
   const t = frame / fps;
-  if (!commercial) {
-    return (
-      <AbsoluteFill style={{ overflow: "hidden" }}>
-        <AbsoluteFill style={transitionStyle(clip.transition, t)}>
-          <Media clip={clip} fps={fps} box={box} />
-        </AbsoluteFill>
-        <Flash clip={clip} fps={fps} />
-      </AbsoluteFill>
-    );
-  }
-  const mv = commercialMove(clip, t, clip.dur, width);
+  const mv = transitionMove(clip, t, clip.dur, width);
   const fid = `whip-${Math.round(clip.start * 1000)}`;
   const blur = mv.blur > 0.5;
   return (
@@ -151,7 +118,6 @@ export const BandClip = ({ clip, fps, box = null, commercial = false, width = 19
       <AbsoluteFill style={{ ...mv.style, ...(blur ? { filter: `url(#${fid})` } : {}) }}>
         <Media clip={clip} fps={fps} box={box} />
       </AbsoluteFill>
-      <Flash clip={clip} fps={fps} commercial />
     </AbsoluteFill>
   );
 };

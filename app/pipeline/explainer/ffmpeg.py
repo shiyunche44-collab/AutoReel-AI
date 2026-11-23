@@ -12,6 +12,7 @@ from pathlib import Path
 from ... import config
 from .. import aspect, library, looks
 from .. import render as render_mod
+from .. import timeline as timeline_mod
 from .consts import _ENC, STILL_MOTIONS
 
 
@@ -151,7 +152,7 @@ def background_clip(pieces: Sequence[library.Piece], seconds: float, size: tuple
     if len(parts) == 1:
         shutil.copyfile(parts[0], dest)
         return dest
-    listing = render_mod.timeline_mod.concat_list_file(parts, work / "pieces.txt")
+    listing = timeline_mod.concat_list_file(parts, work / "pieces.txt")
     proc = _ff(["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy",
                 "-t", f"{seconds:.3f}", str(dest)])
     if proc.returncode != 0 or not dest.is_file():

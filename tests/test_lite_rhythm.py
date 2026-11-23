@@ -41,9 +41,8 @@ def test_push_filter_kinds():
     assert "pow(" in ef.push_filter("punch_in", 4.0, (1920, 1080))
 
 
-def test_only_lite_pushes_and_has_sfx():
-    assert looks.get("lite").cam_push and looks.get("lite").sfx
-    # commercial 是剪辑 v2 的包装:音效由时间线定(换章 / 大字),不推镜
-    assert not looks.get("commercial").cam_push and looks.get("commercial").sfx
-    assert not any(lk.cam_push or lk.sfx for lk in looks.LOOKS.values()
-                   if lk.id not in ("lite", "commercial"))
+def test_blogger_look_has_sfx_but_no_ffmpeg_push():
+    # 博主风的音效由时间线定(换章 / 大字);运镜由 Remotion 画,逐拍 ffmpeg 不推镜
+    lk = looks.get(None)
+    assert lk.id == "blogger" and lk.sfx and not lk.cam_push
+    assert looks.get("lite") is lk and looks.get("commercial") is lk

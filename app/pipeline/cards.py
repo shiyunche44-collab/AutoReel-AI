@@ -79,8 +79,8 @@ def geo_for(size: tuple[int, int] | None = None) -> Geo:
 _GEO = geo_for()
 _TOP, _BOTTOM, _LEFT, _RIGHT = _GEO.top, _GEO.bottom, _GEO.left, _GEO.right
 
-#: 数据卡的配色跟着当前视觉包(looks)走。基线视觉包 hud 的取值就是原来这套
-#: 深蓝底 + 蓝 / 橙双强调色;其它视觉包换成和它的面板、章节条同一套颜色。
+#: 数据卡的配色跟着当前视觉包(looks,现在只有博主风)走。这里只画 Remotion 不认识的卡片
+#: 种类的兜底帧;常见的 spec / compare / bars / timeline 由 Remotion 的图表层画。
 
 
 def _look():

@@ -118,7 +118,7 @@ def cue_events(*, open_at: float | None = None, whips: Sequence[float] = (),
 def events_for(cues: Sequence[Mapping[str, Any]], chapter_starts: Sequence[float],
                reveal_times: Sequence[float] = (),
                ) -> list[tuple[float, str]]:
-    """旧接口(`edit/project.py._sfx`、`explainer._sfx_track` 在用):章节起点当换章 whip,
+    """旧接口(流水线已不调用,留给脚本和测试):章节起点当换章 whip,
     参数 / 大数字上屏时刻当大字入场。`cues` 不再用 —— 逐关键词的 pop 删掉了;旧调用方给不出
     首刀时刻,所以没有 open。间隔、优先级同 `cue_events`。"""
     del cues

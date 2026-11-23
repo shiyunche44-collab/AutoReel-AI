@@ -29,7 +29,6 @@ from . import match, music
 from . import render as edit_render
 from .edl import (
     PRERENDERED,
-    STYLES,
     Pacing,
     Timeline,
     build_timeline,
@@ -232,49 +231,35 @@ def pacing() -> Pacing:
     return Pacing().scaled((knobs.piece_seconds() / knobs.PIECE_SECONDS["mid"]) ** 0.5)
 
 
-def style_of(lk: Any) -> str:
-    """包装风格:classic(旧的花字 / 侧面板 / 章节条)或 commercial(见 edl.build_timeline)。"""
-    style = str((getattr(lk, "extra", None) or {}).get("edit_style") or "classic")
-    return style if style in STYLES else "classic"
-
-
 def theme_of(lk: Any) -> dict[str, Any]:
-    """视觉包 → Remotion 主题:强调色、第二强调色(对比卡右栏 / 柱状图)、字幕样式。
-
-    commercial 另带:字幕 `clean`(白字无底)、整屏图表的底(paper / dark)和配色、
-    调色(`grade`,由 render.stage_media 预处理素材时套 LUT)。"""
+    """视觉包 → Remotion 主题:强调色、第二强调色(对比卡右栏 / 柱状图)、整屏图表的底
+    (paper / dark)和配色、调色(`grade`,由 render.stage_media 预处理素材时套 LUT)。"""
+    extra = dict(lk.extra or {})
     theme: dict[str, Any] = {
         "accent": _hex(readable(lk.accent)), "accent2": _hex(readable(lk.card_accent_b)),
-        "subs": lk.subs if lk.subs in ("box", "outline", "band") else "outline",
-        "subBox": _hex(lk.accent), "style": style_of(lk)}
-    if theme["style"] == "commercial":
-        extra = dict(lk.extra or {})
-        paper = extra.get("chart_bg", "paper") == "paper"
-        theme["subs"] = "clean"
-        theme["grade"] = str(extra.get("grade") or "")
-        theme["chart"] = {
-            "bg": "paper" if paper else "dark",
-            # 纸面上用深一点的强调色;深底沿用亮色
-            "accent": _hex(extra.get("chart_accent") or lk.accent) if paper else theme["accent"],
-            "accent2": _hex(extra.get("chart_accent2") or lk.card_accent_b) if paper
-            else theme["accent2"]}
+        "grade": str(extra.get("grade") or "")}
+    paper = extra.get("chart_bg", "paper") == "paper"
+    theme["chart"] = {
+        "bg": "paper" if paper else "dark",
+        # 纸面上用深一点的强调色;深底沿用亮色
+        "accent": _hex(extra.get("chart_accent") or lk.accent) if paper else theme["accent"],
+        "accent2": _hex(extra.get("chart_accent2") or lk.card_accent_b) if paper
+        else theme["accent2"]}
     return theme
 
 
-#: 横屏 commercial 字幕单行字数上限(短边 × 0.065 的字号,1920 宽放 16 个字还留边)
+#: 横屏字幕单行字数上限(短边 × 0.065 的字号,1920 宽放 16 个字还留边)
 CLEAN_CAPTION_CHARS = 16
 
 
 def captions_for(cues: Sequence[Mapping[str, Any]], size: tuple[int, int], fps: int, lk: Any,
                  duration: float) -> list[dict[str, Any]]:
-    """旁白 cue → 时间线字幕。commercial 不做关键词变色,横屏一行放 16 字;其余沿用花字字幕。"""
+    """旁白 cue → 时间线字幕:白字无底、不做关键词变色,横屏一行放 16 字。"""
     if not cues:
         return []
-    if style_of(lk) == "commercial":
-        limit = CLEAN_CAPTION_CHARS if size[0] >= size[1] else caption_layer.MAX_CHARS
-        return caption_layer.build_layer(cues, size, fps, lk.accent, duration=duration,
-                                         limit=limit, hot=False)["cues"]
-    return caption_layer.build_layer(cues, size, fps, lk.accent, duration=duration)["cues"]
+    limit = CLEAN_CAPTION_CHARS if size[0] >= size[1] else caption_layer.MAX_CHARS
+    return caption_layer.build_layer(cues, size, fps, lk.accent, duration=duration,
+                                     limit=limit, hot=False)["cues"]
 
 
 # --------------------------------------------------------------------------
@@ -402,17 +387,6 @@ def _save(project_id: str, tl: Timeline, stats: Mapping[str, Any],
                   tl.to_props() | {"notes": tl.notes, "match": dict(stats), "plan": dict(meta)})
 
 
-def supersede(project_id: str, reason: str) -> None:
-    """这一版成片没走剪辑 v2(没开 / 失败退回旧合成):时间线留着备查,但不再算数。"""
-    saved = load(project_id)
-    meta = _plan_of(saved)
-    if not meta or meta.get("superseded"):
-        return
-    meta["superseded"] = reason[:200]
-    saved["plan"] = meta
-    db.write_json(project_id, TIMELINE_FILE, saved)
-
-
 def reset(project_id: str) -> None:
     """全片重渲(门禁 A 之后重建 shots):旧的取材记录作废,连同时间线删掉。"""
     (config.project_dir(project_id) / TIMELINE_FILE).unlink(missing_ok=True)
@@ -513,7 +487,7 @@ def plan(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mapping[
             beats, cues, size=size, fps=render_mod.FPS, pick=picker,
             beat_files={s.idx: _beat_file(rows.get(s.idx)) for s in beats},
             title=title, accent=_hex(lk.accent), captions=captions,
-            outro=(str(card[0]), float(card[1])) if card else None, style=style_of(lk),
+            outro=(str(card[0]), float(card[1])) if card else None,
             pacing=pacing(),
         )
     tl.theme = theme_of(lk)

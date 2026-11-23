@@ -5,7 +5,7 @@ import importlib
 
 from app.categories import load_profile
 from app.models import Fact, ScriptSegment
-from app.pipeline import host, script_gen
+from app.pipeline import script_gen
 
 # 包里导出了同名函数 `repair`,模块本身要这样取
 repair = importlib.import_module("app.pipeline.script_gen.repair")
@@ -80,14 +80,6 @@ def test_near_repeat_dropped_but_parallel_spec_rows_kept():
     assert notes
     lint = script_gen.near_repeat_lint(segs)
     assert lint and lint[0].segment_idx == 3
-
-
-def test_portrait_hides_host_on_highlight():
-    fps = 30
-    land = host.hide_spans(["broll", "highlight", "broll"], [1.0, 1.0, 1.0], fps, 3 * fps)
-    port = host.hide_spans(["broll", "highlight", "broll"], [1.0, 1.0, 1.0], fps, 3 * fps,
-                           portrait=True)
-    assert not land.any() and port[fps:2 * fps].all()
 
 
 def test_still_with_text_overlay_is_not_usable():

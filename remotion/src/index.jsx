@@ -1,9 +1,8 @@
 import React from "react";
 import { registerRoot, Composition } from "remotion";
-import { Layer } from "./Layer.jsx";
 import { Edit } from "./Edit.jsx";
 
-// 数据由 Python 写进 props:Layer 来自 caption_layer.py,Edit 来自 pipeline/edit/render.py。
+// 数据由 Python 写进 props(pipeline/edit/render.py)。
 // 时长 / 尺寸都由 props 决定
 const meta = ({ props }) => ({
   width: props.width || 1920,
@@ -14,16 +13,6 @@ const meta = ({ props }) => ({
 
 const Root = () => (
   <>
-    <Composition
-      id="Layer"
-      component={Layer}
-      width={1920}
-      height={1080}
-      fps={30}
-      durationInFrames={30}
-      defaultProps={{ cues: [], style: {} }}
-      calculateMetadata={meta}
-    />
     <Composition
       id="Edit"
       component={Edit}

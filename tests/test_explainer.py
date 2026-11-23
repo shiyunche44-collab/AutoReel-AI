@@ -77,7 +77,7 @@ def _segments(profile) -> list[ScriptSegment]:
     return [ScriptSegment(idx=i, section=s, text=f"第{i}段旁白,讲讲这台车。") for i, s in enumerate(plan)]
 
 
-def test_build_beats_grounds_panel_and_downgrades_bad_data():
+def test_build_beats_grounds_panel_and_downgrades_bad_data(photo_first):
     p = load_profile("auto_long")
     segs = _segments(p)
     i_price = next(i for i, s in enumerate(segs) if s.section == "定位与价格")
@@ -207,7 +207,7 @@ def test_render_stat_beat_with_ffmpeg(tmp_path, monkeypatch):
                     overlay={"kind": "stat", "label": "续航", "value": "835公里",
                              "source": "数据来源"})
     dest, _ = explainer.render_beat(spec, subject="测试车", size=(640, 360), out_dir=tmp_path,
-                                    chapters=[("开头", 2.0)], chapter_idx=0, used={},
+                                    used={},
                                     card_bg=None)
     from app.pipeline import timeline
     assert timeline.probe_safe(dest, default=0.0) == pytest.approx(2.0, abs=0.1)
@@ -232,16 +232,6 @@ def test_chapters_group_adjacent_beats():
     chapters, where = explainer.chapters_of(specs)
     assert chapters == [("开头", 5), ("外观", 13), ("结论", 4)]
     assert where == [0, 1, 1, 2]
-
-
-def test_layout_filters_reference_expected_inputs():
-    f = explainer.layout_filter("panel", (1920, 1080), True)
-    assert "[2:v]" in f and "[1:v]" in f and "pow(" in f and f.endswith("[out]")
-    f = explainer.layout_filter("highlight", (1920, 1080), True)
-    assert "eq=brightness=" in f and "fade=in" in f and "pad=" not in f
-    # 叠加层缺失时退化为只叠章节条
-    assert explainer.layout_filter("panel", (1920, 1080), False) == \
-        "[0:v][1:v]overlay=0:0,format=yuv420p[out]"
 
 
 # --------------------------------------------------------------------------
@@ -297,7 +287,7 @@ def test_fill_rotates_through_unused_material(pool):
     assert not set(first) & set(second[:1])
 
 
-def test_fill_uses_subtitle_footage_cropped_before_reused_clean(pool):
+def test_fill_uses_subtitle_footage_cropped_before_reused_clean(pool, photo_first):
     used = {"clean1": 1, "clean2": 1, "int1": 1, "unknown1": 1}
     pieces = library.fill("测试车", 8.0, used=used)
     ids = [p.item_id for p in pieces]
@@ -307,7 +297,7 @@ def test_fill_uses_subtitle_footage_cropped_before_reused_clean(pool):
     assert pieces[0].crop_bottom == 0.0
 
 
-def test_fill_ranks_presenter_footage_after_cropped_subtitles(pool):
+def test_fill_ranks_presenter_footage_after_cropped_subtitles(pool, photo_first):
     lib = library.Library.load("测试车")
     host = library.Item(id="host1", kind="video", path=lib.items[0].path, tagged=True,
                         view="exterior_45", target="yes", problem="subtitle",
@@ -334,13 +324,13 @@ def test_fill_spent_pool_still_prefers_video_at_equal_use(pool):
         assert first.kind == "video" and first.item_id != "unknown1"
 
 
-def test_fill_rerender_penalty_pushes_video_behind_reused_still(pool):
+def test_fill_rerender_penalty_pushes_video_behind_reused_still(pool, photo_first):
     """重拍给刚用过的段 +3:用过一次的静图要能顶上来,不能又落回同几段视频。"""
     used = _spent(clean1=4, clean2=4, int1=4, sub1=4)
     assert library.fill("测试车", 2.0, used=used)[0].item_id == "still1"
 
 
-def test_fill_spent_pool_spreads_repeats_across_beats(pool):
+def test_fill_spent_pool_spreads_repeats_across_beats(pool, photo_first):
     """吉利星愿实跑:池子用尽后重渲,很多拍落到同几段短视频上。"""
     used = _spent()
     recent: list[str] = []
@@ -371,27 +361,6 @@ def test_fill_on_empty_pool_returns_nothing(tmp_path, monkeypatch):
     assert library.fill("没有这台车", 6.0) == []
 
 
-# --------------------------------------------------------------------------
-# 叠加层
-# --------------------------------------------------------------------------
-def test_overlays_render_transparent_canvases(tmp_path):
-    size = (1920, 1080)
-    p = overlays.panel({"title": "标准版", "rows": [{"label": "售价", "values": ["25.35万元"]}],
-                        "source": "数据来源"}, "小米YU7", size, tmp_path / "p.png")
-    h = overlays.highlight(["激光雷达", "英伟达Thor"], size, tmp_path / "h.png")
-    b = overlays.chapter_bar([("开头", 3), ("定位价格", 30), ("结论", 5)], 1, size,
-                             tmp_path / "b.png")
-    for path in (p, h, b):
-        im = Image.open(path)
-        assert im.size == size and im.mode == "RGBA"
-        # 画面中央必须是透明的(背景画面要透出来)
-        if path is not b:
-            assert im.getpixel((size[0] - 40, 40))[3] == 0
-    bar = Image.open(b)
-    assert bar.getpixel((10, 10))[3] == 0
-    assert bar.getpixel((10, size[1] - 5))[3] > 0
-
-
 def test_fill_skips_black_title_cards(pool, tmp_path):
     dark = tmp_path / "dark.png"
     Image.new("RGB", (64, 36), (5, 5, 5)).save(dark)
@@ -404,7 +373,7 @@ def test_fill_skips_black_title_cards(pool, tmp_path):
     assert "clean1" not in ids and ids
 
 
-def test_fill_hook_and_ending_never_take_third_party_video(pool):
+def test_fill_hook_and_ending_never_take_third_party_video(pool, photo_first):
     lib = library.Library.load("测试车")
     lib.items.append(library.Item(id="logo1", kind="video", path=lib.items[0].path, tagged=True,
                                   view="exterior_45", target="yes", problem="text_overlay",
@@ -436,7 +405,7 @@ def test_fill_edge_crops_third_party_video_only(pool):
     assert pieces["still1"].crop_edge == 0.0
 
 
-def test_fill_third_party_waits_for_logo_check_and_fresh_first_party(pool):
+def test_fill_third_party_waits_for_logo_check_and_fresh_first_party(pool, photo_first):
     lib = library.Library.load("测试车")
     lib.items.append(library.Item(id="tp_raw", kind="video", path=lib.items[0].path, tagged=True,
                                   view="exterior_45", target="yes", start=60, end=70))
@@ -452,23 +421,28 @@ def test_fill_third_party_waits_for_logo_check_and_fresh_first_party(pool):
 
 @needs_ffmpeg
 def test_fill_video_first_look_prefers_video_over_stills(pool):
+    import dataclasses
+
     from app.pipeline import looks
 
-    # 默认:没用过的一方素材够铺这一拍,第三方视频不进(静图和一方视频先用)
-    assert "unknown1" not in {p.item_id for p in library.fill("测试车", 3.0, used={})}
-    with looks.use("lite"):
-        pieces = library.fill("测试车", 60.0, used={})
-        ids = [p.item_id for p in pieces]
-        assert "unknown1" in ids
-        videos = [p for p in pieces if p.kind == "video"]
-        assert pieces[0].kind == "video" and videos
-        # hook / ending 仍然只用一方素材
-        edge = library.fill("测试车", 60.0, used={}, role="hook")
-        assert not any(p.third_party for p in edge)
+    # 老排法:没用过的一方素材够铺这一拍,第三方视频不进(静图和一方视频先用)
+    with looks.use(dataclasses.replace(looks.current(), video_first=False)):
+        assert "unknown1" not in {p.item_id for p in library.fill("测试车", 3.0, used={})}
+    # 博主风(视频优先)
+    pieces = library.fill("测试车", 60.0, used={})
+    ids = [p.item_id for p in pieces]
+    assert "unknown1" in ids
+    videos = [p for p in pieces if p.kind == "video"]
+    assert pieces[0].kind == "video" and videos
+    # hook / ending 仍然只用一方素材
+    edge = library.fill("测试车", 60.0, used={}, role="hook")
+    assert not any(p.third_party for p in edge)
 
 
 @needs_ffmpeg
 def test_fill_video_first_splits_long_video_so_remainder_is_reusable(pool):
+    import dataclasses
+
     from app.pipeline import looks
 
     lib = library.Library.load("测试车")
@@ -476,16 +450,17 @@ def test_fill_video_first_splits_long_video_so_remainder_is_reusable(pool):
                                   view="exterior_45", target="yes", official=True,
                                   start=100, end=140))
     lib.save()
-    with looks.use("lite"):
-        used: dict[str, int] = {}
-        first = library.fill("测试车", 30.0, used=used)
-        ids = [p.item_id for p in first if p.item_id.startswith("long1")]
-        # 40 秒一段按一刀长度切块,同一次铺背景能连着取好几块,且都在原段的时间范围里
-        assert len(set(ids)) > 1 and all("~" in i for i in ids)
-        assert all(100 <= p.start and p.start + p.length <= 140.01
-                   for p in first if p.item_id.startswith("long1"))
-    # 默认 look 不切块
-    assert not any("~" in p.item_id for p in library.fill("测试车", 30.0, used={}))
+    # 博主风(视频优先)切块
+    used: dict[str, int] = {}
+    first = library.fill("测试车", 30.0, used=used)
+    ids = [p.item_id for p in first if p.item_id.startswith("long1")]
+    # 40 秒一段按一刀长度切块,同一次铺背景能连着取好几块,且都在原段的时间范围里
+    assert len(set(ids)) > 1 and all("~" in i for i in ids)
+    assert all(100 <= p.start and p.start + p.length <= 140.01
+               for p in first if p.item_id.startswith("long1"))
+    # 老排法不切块
+    with looks.use(dataclasses.replace(looks.current(), video_first=False)):
+        assert not any("~" in p.item_id for p in library.fill("测试车", 30.0, used={}))
 
 
 def test_fit_filter_edge_crop_runs_before_fit():
@@ -588,11 +563,6 @@ def test_beat_role_follows_chapter_position():
     assert [explainer.beat_role(where, n, 3) for n in range(5)] == \
         ["hook", "hook", "body", "body", "ending"]
     assert explainer.beat_role([0, 0], 1, 1) == "hook"     # 只有一章:宁严勿松
-
-
-def test_layout_filter_highlight_without_pip_is_fullscreen():
-    f = explainer.layout_filter("highlight", (1920, 1080), True, pip=False)
-    assert "pad=" not in f and "scale=" not in f and "[2:v]" in f and f.endswith("[out]")
 
 
 def test_cut_leads_move_cut_into_the_pause_and_keep_total():

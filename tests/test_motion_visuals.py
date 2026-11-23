@@ -15,7 +15,7 @@ from PIL import Image
 from app import config
 from app.categories import load_profile
 from app.models import ScriptSegment, ShotSpec
-from app.pipeline import explainer, library, motion, overlays, render, timeline
+from app.pipeline import explainer, library, motion, render, timeline
 from tests.test_explainer import FakeLLM, _facts, _segments
 
 HAS_FFMPEG = bool(config.FFMPEG_PATH and config.FFMPEG_PATH.is_file())
@@ -140,12 +140,19 @@ def _brolls(chapters):
 
 
 def test_assign_broll_styles_rotates_without_back_to_back_splits():
-    specs = explainer.assign_broll_styles(_brolls(["开头"] + ["外观"] * 8))
+    import dataclasses
+
+    from app.pipeline import looks
+
+    # 博主风只用 plain;这里守没声明轮换顺序时的默认轮换
+    with looks.use(dataclasses.replace(looks.current(), broll_cycle=())):
+        specs = explainer.assign_broll_styles(_brolls(["开头"] + ["外观"] * 8))
+        again = [explainer.broll_style(s)
+                 for s in explainer.assign_broll_styles(_brolls(["开头"] + ["外观"] * 8))]
     styles = [explainer.broll_style(s) for s in specs]
     assert {"plain", "lower_third", "split"} <= set(styles)
     assert not any(a == b == "split" for a, b in zip(styles, styles[1:]))
     # 确定性:同样的分镜两次分配结果一样
-    again = [explainer.broll_style(s) for s in explainer.assign_broll_styles(_brolls(["开头"] + ["外观"] * 8))]
     assert again == styles
 
 
@@ -153,44 +160,6 @@ def test_no_lower_third_on_first_beat_of_chapter():
     specs = explainer.assign_broll_styles(_brolls(["开头", "外观", "外观", "内饰", "内饰"]))
     firsts = [0, 1, 3]
     assert all(explainer.broll_style(specs[i]) != "lower_third" for i in firsts)
-
-
-def test_sting_only_on_first_beat_of_later_chapters():
-    specs = [ShotSpec(idx=i, visual_zh="x", chapter=c, duration=3)
-             for i, c in enumerate(["开头", "开头", "外观", "外观", "结论"])]
-    chapters, where = explainer.chapters_of(specs)
-    got = [explainer.sting_for(specs, where, chapters, s.idx) for s in specs]
-    assert got == [None, None, (2, "外观"), None, (3, "结论")]
-
-
-def test_sting_frames_wipe_in_then_fade_to_transparent(tmp_path):
-    frames = overlays.chapter_sting_frames(2, "外观内饰", (1920, 1080), tmp_path)
-    total = sum(d for _, d in frames)
-    assert 1.0 <= total <= 1.4
-    last = Image.open(frames[-1][0])
-    assert last.getchannel("A").getextrema() == (0, 0)
-    peak = Image.open(frames[overlays.STING_WIPE_STEPS - 1][0])
-    assert peak.getchannel("A").getextrema()[1] > 0
-
-
-def test_with_sting_appends_overlay_on_out():
-    g = explainer.with_sting(explainer.layout_filter("broll", (1920, 1080), False), 2)
-    assert g.endswith("[out]") and "[2:v]format=rgba[st]" in g and "eof_action=pass" in g
-    assert g.count("[out]") == 1
-
-
-@needs_ffmpeg
-@pytest.mark.parametrize("style", ["split", "lower_third"])
-def test_render_broll_styles_with_sting(stills_pool, tmp_path, style):
-    spec = ShotSpec(idx=1, duration=3.0, visual_zh="[broll] x", narration_zh="a", layout="broll",
-                    overlay={"kind": "broll", "style": style}, chapter="外观", view="exterior")
-    dest, pieces = explainer.render_beat(spec, subject="测试车", size=(640, 360), out_dir=tmp_path,
-                                         chapters=[("开头", 2.0), ("外观", 3.0)], chapter_idx=1,
-                                         used={}, card_bg=None, recent=[],
-                                         sting=(2, "外观") if style == "split" else None)
-    assert timeline.probe_safe(dest, default=0.0) == pytest.approx(3.0, abs=0.1)
-    if style == "split":
-        assert len(pieces) >= 2                   # 分屏的几栏是不同的背景
 
 
 # --------------------------------------------------------------------------
@@ -249,30 +218,6 @@ def test_hook_stat_must_come_from_facts():
     got = explainer.build_beats(subject="小米YU7", profile=p, segments=segs, facts=_facts(),
                                 llm=FakeLLM([bad]))
     assert "stat" not in got[0].overlay       # 数字核对不过只丢数字,关键词保留
-
-
-def test_hook_frames_pop_hold_then_transparent(tmp_path):
-    frames = overlays.hook_frames(_hook_overlay(), "测试车", (640, 360), tmp_path, 3.0)
-    assert sum(d for _, d in frames) == pytest.approx(3.0, abs=0.05)
-    first = Image.open(frames[0][0])
-    assert first.getchannel("A").getbbox() is not None      # 0 秒起就有字,没有淡入
-    assert Image.open(frames[-1][0]).getchannel("A").getbbox() is None   # 最后一帧全透明
-
-
-def test_hook_filter_holds_bar_for_three_seconds():
-    g = explainer.layout_filter("hook", (1920, 1080), True)
-    assert g.endswith("[out]") and "enable='lt(t,3.0)'" in g and "fade=in:st=3.0" in g
-
-
-@needs_ffmpeg
-def test_render_hook_beat_cuts_every_second(stills_pool, tmp_path):
-    spec = ShotSpec(idx=0, duration=5.0, visual_zh="[hook] x", narration_zh="a", layout="hook",
-                    overlay=_hook_overlay(), chapter="开头", view="exterior")
-    dest, pieces = explainer.render_beat(spec, subject="测试车", size=(640, 360), out_dir=tmp_path,
-                                         chapters=[("开头", 5.0)], chapter_idx=0,
-                                         used={}, card_bg=None, recent=[], sting=None)
-    assert timeline.probe_safe(dest, default=0.0) == pytest.approx(5.0, abs=0.1)
-    assert len(pieces) >= 3                   # 前 3 秒至少三刀
 
 
 def test_hook_lint_flags_long_or_filler_first_sentence():
@@ -410,7 +355,7 @@ def test_concept_beat_falls_back_to_card_when_motion_fails(tmp_path, monkeypatch
                              "rows": [{"label": "续航", "values": ["835公里"], "fact_id": "f_1"}],
                              "columns": [], "source": "数据来源"})
     dest, _ = explainer.render_beat(spec, subject="测试车", size=(640, 360), out_dir=tmp_path,
-                                    chapters=[("开头", 2.0)], chapter_idx=0, used={},
+                                    used={},
                                     card_bg=None)
     assert timeline.probe_safe(dest, default=0.0) == pytest.approx(2.0, abs=0.1)
 
@@ -453,7 +398,8 @@ def _filter_pool(tmp_path, monkeypatch, clean_len):
 def test_fill_never_takes_host_or_third_party_watermark(tmp_path, monkeypatch, clean_len):
     """池子再小也不放宽:铺不满就拿官图补,不用博主的画面。"""
     _filter_pool(tmp_path, monkeypatch, clean_len=clean_len)
-    ids = {p.item_id for p in library.fill("测试车", 20.0)}
+    # 视频优先会把长视频切块(clean~2 ...),按来源条目比
+    ids = {p.item_id.split("~")[0] for p in library.fill("测试车", 20.0)}
     assert ids == {"clean"}
 
 
@@ -478,7 +424,7 @@ def test_fill_drops_whole_source_when_it_is_a_host_vlog(tmp_path, monkeypatch):
         [item("vlog_host", "vlog", 0, 5, "博主出镜讲解")] + \
         [item(f"vlog_{n}", "vlog", 10 + n * 10, 5, "红色车前45度") for n in range(4)]
     lib.save()
-    assert {p.item_id for p in library.fill("测试车", 20.0)} == {"c1"}
+    assert {p.item_id.split("~")[0] for p in library.fill("测试车", 20.0)} == {"c1"}
 
 
 # --------------------------------------------------------------------------

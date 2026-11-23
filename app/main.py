@@ -326,13 +326,12 @@ def health():
         out["llm_calls_24h"] = db.llm_usage(time.time() - 86400, "kind")
     except Exception:  # noqa: BLE001 - 账本读不了不该让健康检查挂掉
         out["llm_calls_24h"] = []
-    # 剪辑 v2:开到哪种画幅、成片字体在不在(没有就退系统字体,字重随机器变)
+    # 剪辑 v2:成片字体在不在(没有就退系统字体,字重随机器变)
     try:
         from .pipeline.edit import render as edit_render
 
         font = edit_render.font_file()
-        out["edit_v2"] = {"mode": config.edit_v2_mode(), "font": str(font) if font else None,
-                          "font_missing": config.edit_v2_mode() != "off" and font is None}
+        out["edit_v2"] = {"font": str(font) if font else None, "font_missing": font is None}
     except Exception:  # noqa: BLE001
         out["edit_v2"] = None
     # 素材清晰度:cookies 配没配 / 生没生效、平台最高给多少、池子里低清段占比(体检见

@@ -275,7 +275,7 @@ def _patch_beat(monkeypatch, seen: dict, fail: bool):
 def _run_beat(spec, tmp_path, project_id):
     with pytest.raises(_Stop):
         beat_render.render_beat(spec, subject="测试车", size=(1920, 1080), out_dir=tmp_path / "out",
-                                chapters=[("开头", 2.0)], chapter_idx=0, used={}, card_bg=None,
+                                used={}, card_bg=None,
                                 style="cinema", project_id=project_id)
 
 

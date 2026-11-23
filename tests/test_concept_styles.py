@@ -188,10 +188,17 @@ def fresh_db(tmp_path, monkeypatch):
     return db
 
 
+def _look_style() -> str:
+    """没单独选模版的项目跟视觉包走(博主风是 cinema)。"""
+    from app.pipeline import looks
+
+    return looks.get(None).concept
+
+
 def _project_with_beats(db, state: State) -> str:
     from app.pipeline import orchestrator
 
-    pid = orchestrator.create_project(ProjectCreate(subject="小米YU7", look="hud"))
+    pid = orchestrator.create_project(ProjectCreate(subject="小米YU7", look="blogger"))
     beats = [
         {"idx": 0, "visual_zh": "[broll] 外观", "layout": "broll", "duration": 4.0},
         {"idx": 1, "visual_zh": "[concept] 电池", "layout": "concept", "duration": 6.0,
@@ -213,10 +220,10 @@ def test_set_style_before_render_only_saves(fresh_db):
     from app.pipeline import explainer, orchestrator
 
     pid = _project_with_beats(fresh_db, State.GATE_A)
-    assert explainer.concept_style_of(pid) == motion.DEFAULT_STYLE
-    res = orchestrator.set_concept_style(pid, "cinema")
+    assert explainer.concept_style_of(pid) == _look_style()
+    res = orchestrator.set_concept_style(pid, "racing")
     assert res["rerender"] == []
-    assert explainer.concept_style_of(pid) == "cinema"
+    assert explainer.concept_style_of(pid) == "racing"
     assert fresh_db.get_project(pid)["state"] == str(State.GATE_A)
 
 
@@ -235,7 +242,7 @@ def test_same_style_at_gate_b_is_noop(fresh_db):
     from app.pipeline import orchestrator
 
     pid = _project_with_beats(fresh_db, State.GATE_B)
-    assert orchestrator.set_concept_style(pid, motion.DEFAULT_STYLE)["rerender"] == []
+    assert orchestrator.set_concept_style(pid, _look_style())["rerender"] == []
     assert fresh_db.get_project(pid)["state"] == str(State.GATE_B)
 
 
@@ -265,7 +272,7 @@ def test_project_status_counts_concept_beats(fresh_db):
     from app.pipeline import concept_styles
 
     pid = _project_with_beats(fresh_db, State.GATE_A)
-    assert concept_styles.project_status(pid) == {"style": motion.DEFAULT_STYLE, "beats": 2,
+    assert concept_styles.project_status(pid) == {"style": _look_style(), "beats": 2,
                                                  "portrait": False}
 
 

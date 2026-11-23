@@ -1,7 +1,9 @@
 # 剪辑 v2:统一时间线 + Remotion 主合成
 
-状态:**第 1–3 阶段已落地(试点,默认关闭)**。`EDIT_V2=1` 只对竖屏生效,`EDIT_V2=all` 横竖都走;
-任何失败自动退回旧合成,并记一条 `edit_v2:fallback` 事件。
+状态:**唯一的合成路径**。剪辑重构阶段 1(2026-11-23)删掉了旧合成(`render.compose`、
+`overlays_portrait.py`、`hud.py`、`intro.py`)和 `EDIT_V2` 开关,合成失败就是失败,不再退回。
+视觉包合成一套「博主风」(`looks.py` 的 `blogger`,老项目存的 hud / lite / commercial 等 id 都回到它)。
+后续阶段:竖屏全屏版式、按内容下刀、动态镜头优先、验收收紧;改前联系表在 `docs/refactor-baseline/`。
 
 ## 为什么重构
 
@@ -34,25 +36,25 @@
 pipeline/edit/edl.py      build_timeline():纯函数
   - 实拍按 `Pacing` 的快慢节奏下刀,目标附近有分句开口就落在开口上;同章同视角的拍连起来下长镜头
   - 每刀把"这一刀念到的半句"交给 pick() 取材 → library.fill(detail=半句)
-  - 开头 3 秒钩子:每刀约 1.5–2.5s + 大标题,首刀白闪
+  - 开头 3 秒钩子:每刀约 1.5–2.5s + 大标题(首刀记成 flash,画的时候按硬切)
   - 转场:同拍硬切 / 换章 whip / 进出整屏画面 zoom
-  - card / concept / mech 用逐拍成品整段放;取不到素材退回逐拍成品对应片段
-  - 叠加层:hook / keyword / stat / panel / chapter;字幕复用 caption_layer
+  - concept / mech 和 Remotion 不认识的卡片用逐拍渲染的**裸画面**整段放(不带标题、章节条);
+    取不到素材退回逐拍成品对应片段
+  - 叠加层:hook / headline / stat / card / chapter_card;字幕复用 caption_layer 的切句
         │  timeline.json(edit_timeline.json 落盘便于复盘)
         ▼
-remotion/src/Edit.jsx     竖屏:标题带 + 章节进度 / 素材带(推拉 + 转场 + 叠加层)/ 花字字幕
+remotion/src/Edit.jsx     素材带(缓推 + 转场)+ 叠加层 + 白字字幕;竖屏暂时还有顶部标题带(阶段 2 去掉)
         │  静音 h264
         ▼
 pipeline/edit/render.py   mix.wav(render._mix_audio:旁白 + 踩点配乐底床 + 三处音效,见「声音」)
                           → -c:v copy 合流 → 解码检查 + 音频包检查 + final_qa
 ```
 
-流水线状态机不变:DRAFT_RENDERING 照旧逐拍渲染(整屏卡片 / 概念动画要用,门禁 B 也还能看逐拍),
-只有 COMPOSING 里的合成换成 v2。封面、包装、render.json 新旧共用(`explainer._finish_compose`)。
+流水线状态机不变:DRAFT_RENDERING 照旧逐拍渲染(裸画面:整屏卡片 / 概念动画要用,门禁 B 也还能看逐拍),
+COMPOSING 只走这条合成(`explainer._compose` → `edit.project.compose`)。封面、包装、render.json
+在 `explainer._finish_compose`。
 
 ### 取材一次定稿(门禁 B 审的就是成片)
-
-开关 `EDIT_V2`:`off`(默认)/ `portrait` / `landscape` / `all`(旧写法 `1` = portrait)。
 
 - **定稿**:逐拍渲染完、进门禁 B 之前,`edit.project.plan` 取材、编时间线,连同每一刀的取材记录
   (`plan.picks`,键是「拍号:第几刀」)写进 `edit_timeline.json`。取材带上近期同车成片用过的
@@ -66,7 +68,7 @@ pipeline/edit/render.py   mix.wav(render._mix_audio:旁白 + 踩点配乐底床 
   每刀可「换一刀」。`EDIT_V2_PREVIEW=0` 关预览。横屏静图秒数占比超过 `GATE_B_STILL_MAX`(默认 0.4)
   门禁 B 拦下,可选「仍然继续」。
 - **记录跟着时间线**:有算数的时间线时,`materials_used.json`、来源声明、`features.json` 都按时间线的刀算
-  (`explainer.footage.beat_pieces`);成片退回旧合成会把时间线标成 `superseded`,记录退回读逐拍。
+  (`explainer.footage.beat_pieces`);没有时间线时读逐拍。
 - **试片**:`scripts/edit_v2_trial.py` 写 `edit_timeline_trial.json`,不顶掉正式时间线、不进使用记录;
   `--fresh` 全部重取。
 - 测试:`tests/test_edit_plan.py`。
@@ -89,17 +91,16 @@ pipeline/edit/render.py   mix.wav(render._mix_audio:旁白 + 踩点配乐底床 
    - 数据卡(spec / compare / bars / timeline)改成 Remotion 组件:卡片拍照常取材铺素材带,
      上面压一张玻璃卡,行按旁白时刻(`at`)出现,对比卡左右先后亮,柱状图生长;
      不认识的卡片种类仍用逐拍成品。逐拍渲染仍会出旧卡片(门禁 B 审片用),成片不再用它;
-   - 关键词冲击推(`Timeline.punches`):花字关键词念出时素材带放大 7% 再回落,
-     至少隔 2.5 秒,钩子段 / 整屏画面 / 数据层期间不推;
-   - 视觉包主题(`project.theme_of`):强调色、第二强调色、字幕样式(box 黑底条 / band 色块 /
-     outline 描边)跟着 look 走,深色强调色自动提亮到深底上看得清;
+   - 关键词冲击推已删(阶段 1);
+   - 视觉包主题(`project.theme_of`):强调色、第二强调色、调色、图表配色跟着 look 走,
+     深色强调色自动提亮到深底上看得清;
    - 竖屏自动重构图(`pipeline/edit/reframe.py`):16:9 素材放进竖屏素材带会裁掉左右两边。
      每刀抽一帧,按列统计边缘能量找主体的水平位置(四边 5% 不算,避开台标 / 黑边),
      裁切窗口和推拉中心都对准它;画面很平或主体铺满全幅时居中。同一帧顺带做模糊底图;
    - 未做:概念动画 / 机构画面迁 Remotion(HyperFrames 模版多、回归基线在本机,单独排期);
      钩子 A/B(要等试点有了对题率和 2 秒跳出数据再设计)。
 4. **人工精修出口(可选)**:由 timeline.json 导出剪映草稿。
-5. 竖屏数据稳定后,横屏切换并删除旧合成路径。
+5. (已完成,剪辑重构阶段 1)横竖屏都走 v2,旧合成路径删除。
 
 ## 试点怎么验证
 
@@ -109,22 +110,20 @@ pipeline/edit/render.py   mix.wav(render._mix_audio:旁白 + 踩点配乐底床 
 python -I scripts/edit_v2_trial.py --list          # 已完成的竖屏项目
 python -I scripts/edit_v2_trial.py                 # 自动挑最近一条
 python -I scripts/edit_v2_trial.py p_xxx --no-rerank
-python -I scripts/edit_v2_trial.py --landscape     # 横屏(流水线里要 EDIT_V2=all 才走 v2)
+python -I scripts/edit_v2_trial.py --landscape     # 横屏
 ```
 
-横屏版面:素材带即全屏;数据卡靠上、参数面板左侧居中,底部约 20% 留给字幕;
-底边一条章节进度条(整屏的逐拍成品期间不画,它们自己烧了章节条)。
+横屏版面:素材带即全屏;图表靠上,底部约 20% 留给字幕;不画章节进度条。
 所有大字(钩子 / 关键词 / 大数字)按估算宽度自动缩字号,长句不出屏;两行时第二行永远比第一行小。
 
 产物在项目目录:`output_v2_trial.mp4`(新片)、`_edit/compare.jpg`(上排旧片、下排新片)、
 `edit_timeline.json`(每一刀念到的半句、取的素材、对没对上题)。
 
-**再在流水线里开**:
+**流水线里**:
 
-1. 本机 `remotion/` 下 `npm ci`;`.env` 加 `EDIT_V2=1`;用 `scripts/restart_server.ps1 -Reason "开剪辑v2试点"` 重启。
-2. 找一个竖屏项目在门禁 B 通过,等 COMPOSING 自动出片;`render.json` 的 warnings 第一条是「剪辑 v2 合成」。
-3. 失败时看项目事件 `edit_v2:fallback`(已退回旧成片)。`edit_timeline.json` 里每刀的 `text` 就是它取材用的半句。
-4. 渲染时长:Remotion 比 ffmpeg 慢。4 核云容器实测 20 秒成片约 70 秒(竖屏模糊底图改成预先抽帧
+1. 本机 `remotion/` 下 `npm ci`(没装 Remotion 合成直接失败)。
+2. 门禁 B 通过后 COMPOSING 出片;`edit_timeline.json` 里每刀的 `text` 就是它取材用的半句。
+3. 渲染时长:Remotion 比 ffmpeg 慢。4 核云容器实测 20 秒成片约 70 秒(竖屏模糊底图改成预先抽帧
    模糊的小图后,比实时 CSS 模糊快约 2.4 倍),本机核数多会更快。`EDIT_V2_CONCURRENCY`(默认 `50%`)控制并发,`EDIT_V2_TIMEOUT` 默认 3600 秒。
 
 ## 画质与字体
@@ -134,24 +133,23 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏(流水线里要 EDIT
   抽帧 JPEG 质量 95(默认 80 时字边有压缩噪点)。
 - 字体:`python scripts/fetch_fonts.py` 把 Noto Sans SC Black(SIL OFL,可商用)下到
   `data/fonts/NotoSansSC-Black.otf`,默认就用它;也可在 `.env` 配 `EDIT_V2_FONT_FILE=<字体文件>`
-  (ttf / otf / woff / woff2;.ttc 浏览器认不了)。合成时嵌入,等加载完才出帧,字幕(`Layer.jsx` 的 `Cue`)
+  (ttf / otf / woff / woff2;.ttc 浏览器认不了)。合成时嵌入,等加载完才出帧,字幕(`Captions.jsx`)
   和大字都用它。两样都没有时按「Noto Sans SC Black → 思源黑体 Heavy → 微软雅黑」找系统字体,
   观感随机器变化;成片会带一条提示并记降级 `edit_v2.font`,`/api/health` 的 `edit_v2.font_missing` 为真。
 - 渲染缓存键含 `remotion/src` 源码哈希,改了组件旧缓存自动作废。
 
-## 商业包装(视觉包 commercial)
+## 博主风包装(唯一的视觉包 `blogger`)
 
 对标抖音头部说车号(三驱兄弟、车圈三七):满屏调色实拍,关键数字和判断上大字,数据段用整屏图表,
-不出 HUD / 侧面板 / 章节进度条 / 主持人。视觉包 `commercial`(`looks.py`,`extra.edit_style`)
-选中时走这套;剪辑 v2 默认开之前它不参与自动挑选,试片用 `scripts/edit_v2_trial.py --look commercial`。
-旧合成(EDIT_V2 关)下它近似 lite 去掉主持人。
+不出 HUD / 侧面板 / 章节进度条 / 主持人。原来的 commercial 包就是它的前身;classic 包装
+(花字、侧面板、章节小标、进度条、冲击推)在阶段 1 删掉了。
 
-**时间线**(`edl.build_timeline(style="commercial")`,纯函数,`tests/test_edit_edl.py`):
+**时间线**(`edl.build_timeline`,纯函数,`tests/test_edit_edl.py`):
 
 - 叠加层只有五种:`hook`(开场大标题)、`headline`(左上角粗斜体大字)、`stat`(压暗实拍上的大数字)、
-  `card`(整屏图表)、`chapter_card`(换章约 1 秒的章节卡)。不做关键词冲击推(`punches` 为空)。
+  `card`(整屏图表)、`chapter_card`(换章约 1 秒的章节卡)。
 - 大字按语义挑,不靠正则:来源是分镜里 highlight / stat / panel 拍已核对过的数据行和判断句
-  (`commercial_overlays`)。panel 拍够 3 行(`CHART_MIN_ROWS`)转整屏图表,不够就挑一个带数字的行出大字。
+  (`beat_overlays`)。panel 拍够 3 行(`CHART_MIN_ROWS`)转整屏图表,不够就挑一个带数字的行出大字。
 - 限流(`space_headlines`):大字和前后的大字、钩子、大数字至少隔 `HEADLINE_GAP`(6 秒),
   压在图表上的不要,章节卡没走就等它走;章节第一拍就是大数字 / 图表时不出章节卡(两层会叠在一起)。
 - 运镜只有缓动的 `drift`(≤3%)和 `push_slow`;转场默认硬切,换章 whip,首刀白闪。
@@ -161,12 +159,12 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏(流水线里要 EDIT
 | 文件 | 内容 |
 |---|---|
 | `theme.js` | 字体、缓动、描边、数字拆分、滚数、弹入等共用函数 |
-| `Media.jsx` | 素材带、运镜、转场。commercial 的 whip 带水平动态模糊(SVG `feGaussianBlur` 只模糊 x 方向),方向按次序左右交替,前一刀最后几帧跟着甩出 |
+| `Media.jsx` | 素材带、运镜、转场。whip 带水平动态模糊(SVG `feGaussianBlur` 只模糊 x 方向),方向按次序左右交替,前一刀最后几帧跟着甩出 |
 | `Headline.jsx` | `CHook` 开场砸字、`Headline` 左上角大字(数字用强调色)、`BigStat` 大数字从 0 滚到位 |
 | `Charts.jsx` | 整屏图表 spec / compare / bars / timeline。纸纹浅底(`chart_bg: paper`)或深色底,同列字号统一,行按旁白时刻 `at` 出现,底部一行数据来源与口径 |
 | `ChapterCard.jsx` | 实拍模糊压暗,章节号 `NN / TT` + 强调色细线 + 章名 |
 | `Captions.jsx` | 白字无底字幕,横屏单行 ≤16 字(`project.CLEAN_CAPTION_CHARS`);超长句对半切时不切断数字 / 英文代号(`caption_layer._cut_at`,"2.5K" 不会拆成两条) |
-| `Classic.jsx` | 旧包装(花字、侧面板、章节小标、进度条),classic 原样不动 |
+| `TitleBar.jsx` | 竖屏顶部标题带(剪辑重构阶段 2 改全屏版式时去掉) |
 
 和换章 whip 同一时刻开始的叠加层(章节卡、章节首拍的大数字 / 图表)由 `Edit.jsx` 往后挪半个 whip,
 等素材甩到位再出,不和动态模糊叠在一起。强调色:实拍上用视觉包的亮黄,纸面图表用 `chart_accent`(朱红)。
@@ -187,7 +185,7 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏(流水线里要 EDIT
 ## 声音(配乐踩点 + 音效)
 
 对标说车号是"整片垫一首有律动的电子乐、换章甩镜带一声 whoosh"。11-12 关掉的配乐 / 音效在
-v2 里改成**跟着视觉包开**:`Look.bgm` / `Look.sfx`(commercial 都开,旧包不开配乐),
+v2 里改成**跟着视觉包开**:`Look.bgm` / `Look.sfx`(博主风都开),
 `.env` 的 `BGM_ENABLED` / `SFX_ENABLED` 写了 1 / 0 就强制开 / 关,不写(或空)才跟视觉包
 (`config.bgm_on` / `sfx_on`)。
 

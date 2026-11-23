@@ -186,36 +186,6 @@ def _alpha_bbox(path):
     return img.getchannel("A").getbbox()
 
 
-def test_portrait_overlays_stay_in_their_zones(tmp_path):
-    from app.pipeline import overlays
-
-    g = aspect.portrait_grid(PORTRAIT)
-    panel = {"title": "三电", "source": "官网",
-             "rows": [{"label": "续航", "values": ["835 km"]}, {"label": "功率", "values": ["508 kW"]},
-                      {"label": "零百", "values": ["3.23 秒"]}]}
-    # 数据区里的东西:不压画面带,不进字幕区
-    for p in (overlays.panel(panel, "小米YU7", PORTRAIT, tmp_path / "p.png"),
-              overlays.stat({"label": "续航", "value": "835 km", "source": "官网"}, "小米YU7",
-                            PORTRAIT, tmp_path / "s.png"),
-              overlays.lower_third("小米YU7", "三电", PORTRAIT, tmp_path / "l.png")):
-        box = _alpha_bbox(p)
-        assert box[1] >= g.data.top and box[3] <= g.sub.top, p.name
-    # 标题区里的东西:不压画面带
-    for p in (overlays.highlight(["800V 碳化硅", "15 分钟补能"], PORTRAIT, tmp_path / "h.png"),
-              overlays.chapter_bar([("开场", 3), ("三电", 10)], 1, PORTRAIT, tmp_path / "b.png",
-                                   headline="小米YU7:25万的SUV值不值得买")):
-        box = _alpha_bbox(p)
-        assert box[1] >= g.title.top and box[3] <= g.band.top, p.name
-
-
-def test_split_headline_breaks_at_punctuation():
-    from app.pipeline.overlays_portrait import split_headline
-
-    assert split_headline("小米YU7:25万的SUV值不值得买") == ["小米YU7", "25万的SUV值不值得买"]
-    assert split_headline("短标题") == ["短标题"]
-    assert len(split_headline("一二三四五六七八九十十一十二十三")) == 2
-
-
 def test_card_geometry_leaves_title_band_and_subtitles_free():
     from app.pipeline import cards
 
@@ -241,8 +211,7 @@ def test_render_portrait_beat_with_ffmpeg(tmp_path, monkeypatch):
     spec = ShotSpec(idx=0, duration=2.0, visual_zh="[stat] x", narration_zh="a", layout="stat",
                     overlay={"kind": "stat", "label": "续航", "value": "835公里", "source": "官网"})
     dest, _ = explainer.render_beat(spec, subject="测试车", size=(540, 960), out_dir=tmp_path,
-                                    chapters=[("开头", 2.0)], chapter_idx=0, used={}, card_bg=None,
-                                    headline="测试车:值不值")
+                                    used={}, card_bg=None)
     assert tl.probe_safe(dest, default=0.0) == pytest.approx(2.0, abs=0.1)
     import subprocess
 

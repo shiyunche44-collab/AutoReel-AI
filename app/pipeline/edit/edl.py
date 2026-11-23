@@ -15,13 +15,10 @@
 4. **转场有语义**:同拍内硬切;换章 whip;进出整屏卡片 / 概念动画 zoom。
 5. **画面一直在动**:视频交替推 / 拉,静图做平移,不出现静止的整屏。
 
-包装风格(`style`,来自视觉包 `extra.edit_style`):
-
-- `classic`:花字关键词、侧面板、章节小标、关键词冲击推(上面这套)。
-- `commercial`(对标抖音头部说车号,见 docs/edit-v2.md「商业包装」):满屏实拍;关键数字 /
-  判断句上左上角粗斜体大字(`headline`),由分镜里核对过的数据挑,相邻至少 `HEADLINE_GAP` 秒、
-  每拍至多一条;参数多的面板拍改成整屏图表;换章出 `CHAPTER_CARD_SECONDS` 秒的章节卡;
-  视频只做 ≤3% 的缓推(`drift`)、静图朝主体慢推(`push_slow`);不做冲击推。
+包装(博主风,对标抖音头部说车号,见 docs/edit-v2.md「包装」;剪辑重构阶段 1 起只有这一套):
+满屏实拍;关键数字 / 判断句上左上角粗斜体大字(`headline`),由分镜里核对过的数据挑,
+相邻至少 `HEADLINE_GAP` 秒、每拍至多一条;参数多的面板拍改成整屏图表;换章出
+`CHAPTER_CARD_SECONDS` 秒的章节卡;视频只做 ≤3% 的缓推(`drift`)、静图朝主体慢推(`push_slow`)。
 """
 from __future__ import annotations
 
@@ -31,45 +28,29 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from ... import config
-
 #: 一刀里拼接的几段素材,每段至少这么长;更短的尾巴并进前一段
 MIN_PIECE = 0.5
 #: 钩子段:开头多少秒(每刀多长见 `Pacing.hook_shot`)
 HOOK_SECONDS = 3.0
-#: 章节标牌停留多久
-CHAPTER_CHIP_SECONDS = 1.4
 #: 这些版式用逐拍渲染好的成品整段放(代码画的卡片 / 动画,不需要再取材)
 PRERENDERED = frozenset(("card", "concept", "mech"))
 #: 这几种数据卡改由 Remotion 画(素材带上压一张玻璃卡),不再用逐拍渲染的整屏卡
 REMOTION_CARDS = frozenset(("spec", "compare", "bars", "timeline"))
-#: 关键词冲击推:相邻两次至少隔多久;整屏 / 钩子 / 数据层期间不推(画面已经很忙)
-PUNCH_GAP = 2.5
 #: 分句断点:在这些标点之后下刀
 CLAUSE_BREAKS = "，。！？；：、,.!?;:"
-MOTIONS_VIDEO = ("push", "pull")
-MOTIONS_STILL = ("pan_l", "pan_r", "push")
-#: 包装风格(见模块说明)
-STYLES = ("classic", "commercial")
-#: commercial:章节卡停留多久
+#: 章节卡停留多久
 CHAPTER_CARD_SECONDS = 1.0
-#: commercial 大字:相邻两条(含钩子、大数字)至少隔多久;每条停留的上下限
+#: 大字:相邻两条(含钩子、大数字)至少隔多久;每条停留的上下限
 HEADLINE_GAP = 6.0
 HEADLINE_MIN = 1.2
 HEADLINE_MAX = 4.0
-#: commercial:面板拍至少这么多行数据才改成整屏图表,更少的挑一行上大字
+#: 面板拍至少这么多行数据才改成整屏图表,更少的挑一行上大字
 CHART_MIN_ROWS = 3
-#: commercial 运镜:视频缓推、静图朝主体慢推(Remotion 里都是缓动曲线)
-MOTION_VIDEO_COMMERCIAL = "drift"
-MOTION_STILL_COMMERCIAL = "push_slow"
+#: 运镜:视频缓推、静图朝主体慢推(Remotion 里都是缓动曲线)
+MOTION_VIDEO = "drift"
+MOTION_STILL = "push_slow"
 
 Pick = Callable[[Any, float, str, str], list[Mapping[str, Any]]]
-
-
-def enabled(portrait: bool) -> bool:
-    """这个画幅走不走剪辑 v2(`config.edit_v2_mode()`:off / portrait / landscape / all)。"""
-    mode = config.edit_v2_mode()
-    return mode == "all" or mode == ("portrait" if portrait else "landscape")
 
 
 # --------------------------------------------------------------------------
@@ -109,8 +90,7 @@ class Clip:
 class Overlay:
     start: float
     dur: float
-    #: classic:hook / keyword / stat / panel / chapter / card;
-    #: commercial:hook / headline / stat / card / chapter_card
+    #: hook / headline / stat / card / chapter_card
     type: str
     props: dict[str, Any] = field(default_factory=dict)
 
@@ -127,8 +107,6 @@ class Timeline:
     overlays: list[Overlay] = field(default_factory=list)
     captions: list[dict[str, Any]] = field(default_factory=list)
     chapters: list[dict[str, Any]] = field(default_factory=list)
-    #: 关键词冲击推的时刻(素材带快速放大再回落)
-    punches: list[float] = field(default_factory=list)
     #: 视觉包配色 / 字幕样式(looks.Look → Remotion),见 project.theme_of
     theme: dict[str, Any] = field(default_factory=dict)
     #: 配乐编排(`edit/music.plan` 的结果,可 JSON 化);不进 Remotion props,只给混音用
@@ -147,7 +125,6 @@ class Timeline:
             overlays=[Overlay(float(o["start"]), float(o["dur"]), str(o["type"]), dict(o.get("props") or {}))
                       for o in d.get("overlays") or []],
             captions=list(d.get("captions") or []), chapters=list(d.get("chapters") or []),
-            punches=[float(x) for x in d.get("punches") or []],
             theme=dict(d.get("theme") or {}), music=dict(d.get("music") or {}),
             notes=list(d.get("notes") or []))
 
@@ -411,26 +388,6 @@ def _rows(ov: Mapping[str, Any]) -> list[dict[str, Any]]:
     return rows
 
 
-def beat_overlays(spec: Any, start: float, dur: float) -> list[Overlay]:
-    """一拍的叠加层(数据都在分镜阶段核对过事实,这里只换形状)。"""
-    ov = dict(spec.overlay or {})
-    layout = spec.layout
-    if layout == "highlight" and ov.get("lines"):
-        return [Overlay(start + 0.08, max(0.3, dur - 0.08), "keyword",
-                        {"lines": [str(x) for x in ov["lines"]][:2]})]
-    if layout == "stat" and ov.get("value"):
-        at = float(ov["at"]) if isinstance(ov.get("at"), (int, float)) else 0.2
-        return [Overlay(start, dur, "stat", {"label": str(ov.get("label") or ""),
-                                             "value": str(ov["value"]),
-                                             "note": str(ov.get("note") or ""),
-                                             "at": round(min(at, max(0.0, dur - 0.6)), 3)})]
-    if layout == "panel" and ov.get("rows"):
-        return [Overlay(start, dur, "panel", {"title": str(ov.get("title") or ""),
-                                              "rows": _rows(ov)[:5],
-                                              "source": str(ov.get("source") or "")})]
-    return []
-
-
 def remotion_card(spec: Any) -> bool:
     return spec.layout == "card" and (spec.card or {}).get("kind") in REMOTION_CARDS \
         and bool((spec.card or {}).get("rows"))
@@ -481,8 +438,8 @@ def _headline(start: float, end: float, at: float, lines: Sequence[str],
     return Overlay(a, round(b - a, 3), "headline", {"lines": shown, "kicker": kicker})
 
 
-def commercial_overlays(spec: Any, start: float, dur: float) -> list[Overlay]:
-    """commercial 包装的一拍:大字 / 大数字 / 整屏图表(数据都在分镜阶段核对过,这里只挑和换形状)。
+def beat_overlays(spec: Any, start: float, dur: float) -> list[Overlay]:
+    """一拍的叠加层:大字 / 大数字 / 整屏图表(数据都在分镜阶段核对过,这里只挑和换形状)。
 
     - highlight:第一行上大字,第二行做副标;
     - stat:大数字压在压暗的实拍上(不再整屏纯黑);
@@ -494,7 +451,11 @@ def commercial_overlays(spec: Any, start: float, dur: float) -> list[Overlay]:
         h = _headline(start, end, 0.1, [str(x) for x in ov["lines"]])
         return [h] if h else []
     if layout == "stat" and ov.get("value"):
-        return beat_overlays(spec, start, dur)
+        at = float(ov["at"]) if isinstance(ov.get("at"), (int, float)) else 0.2
+        return [Overlay(start, dur, "stat", {"label": str(ov.get("label") or ""),
+                                             "value": str(ov["value"]),
+                                             "note": str(ov.get("note") or ""),
+                                             "at": round(min(at, max(0.0, dur - 0.6)), 3)})]
     if layout == "panel" and ov.get("rows"):
         rows = _rows(ov)
         if len(rows) >= CHART_MIN_ROWS:
@@ -533,25 +494,6 @@ def space_headlines(overlays: Sequence[Overlay], gap: float = HEADLINE_GAP) -> l
     return sorted(out, key=lambda o: o.start)
 
 
-def punch_times(tl: Timeline, gap: float = PUNCH_GAP) -> list[float]:
-    """花字关键词(数字 / 车型代号)念出的时刻里挑冲击推点:钩子段、整屏画面、数据层期间不推。"""
-    busy = [(c.start, c.start + c.dur) for c in tl.clips if c.kind == "beat"]
-    busy += [(o.start, o.start + o.dur) for o in tl.overlays
-             if o.type in ("hook", "stat", "panel", "card")]
-    out: list[float] = []
-    for cue in tl.captions:
-        for w in cue.get("words") or []:
-            if not w.get("hot"):
-                continue
-            t = float(w.get("start") or 0.0)
-            if t < HOOK_SECONDS or any(a - 0.2 <= t < b for a, b in busy):
-                continue
-            if out and t - out[-1] < gap:
-                continue
-            out.append(round(t, 3))
-    return out
-
-
 # --------------------------------------------------------------------------
 # 组装
 # --------------------------------------------------------------------------
@@ -574,21 +516,21 @@ def _role(chapter_idx: int, n_chapters: int) -> str:
     return "ending" if chapter_idx == n_chapters - 1 else "body"
 
 
-def _calm(spec: Any, commercial: bool) -> bool:
-    """这一拍压着整屏数据(大数字 / Remotion 图表 / commercial 的面板图表):下面的实拍不快切。"""
+def _calm(spec: Any) -> bool:
+    """这一拍压着整屏数据(大数字 / Remotion 图表 / 面板图表):下面的实拍不快切。"""
     ov = spec.overlay or {}
     if remotion_card(spec) or (spec.layout == "stat" and ov.get("value")):
         return True
-    return commercial and spec.layout == "panel" and len(_rows(ov)) >= CHART_MIN_ROWS
+    return spec.layout == "panel" and len(_rows(ov)) >= CHART_MIN_ROWS
 
 
-def _joins(a: Any, b: Any, commercial: bool) -> bool:
+def _joins(a: Any, b: Any) -> bool:
     """后一拍 b 能不能和前一拍 a 连成一段一起下刀(长镜头跨过拍界):同章、同视角(都标了)、
     都不压整屏数据。只看分镜,不看素材:回放 / 换刀时分段不变。"""
     name_a = a.chapter or a.section or "正片"
     name_b = b.chapter or b.section or "正片"
     return (name_a == name_b and bool(a.view) and a.view == b.view
-            and not _calm(a, commercial) and not _calm(b, commercial))
+            and not _calm(a) and not _calm(b))
 
 
 _BREAKS_RE = re.compile(f"[{re.escape(CLAUSE_BREAKS)}]+")
@@ -630,7 +572,7 @@ def _after_hook(own: list[Overlay], hook_end: float) -> list[Overlay]:
 def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int, int],
                    fps: int, pick: Pick, beat_files: Mapping[int, str], title: str = "",
                    accent: str = "#FF5A1F", captions: Sequence[Mapping[str, Any]] = (),
-                   outro: tuple[str, float] | None = None, style: str = "classic",
+                   outro: tuple[str, float] | None = None,
                    pacing: Pacing | None = None) -> Timeline:
     """分镜(已按 TTS 定好时长) + 旁白 cue → 时间线。
 
@@ -638,10 +580,8 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
     一刀可能拿到几段(池子里没有够长的),按顺序铺满这一刀。同一拍第 n 次调用 = 这一拍的
     第 n 刀(取材键「拍号:n」,见 `Clip.key`);静图超长切开时,后半段算新的一刀、再调一次。
     `beat_files`:拍号 → 逐拍渲染的成品(整屏卡片 / 概念动画 / 机构画面,以及取不到素材时兜底)。
-    `style`:包装风格(classic / commercial,见模块说明);只影响叠加层和运镜,不影响下刀和取材。
     `pacing`:下刀节奏(默认 `Pacing()`;pace 旋钮由调用方 `Pacing.scaled` 好再传进来)。
     """
-    commercial = style == "commercial"
     pacing = pacing or Pacing()
     phase = 0
     beats = [s for s in specs if s.duration > 0]
@@ -661,7 +601,6 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
     def footage(s: Any) -> bool:
         return not (s.layout in PRERENDERED and beat_files.get(s.idx) and not remotion_card(s))
 
-    n_clip = 0
     ch_idx = -1
     calls: dict[int, int] = {}
     i = 0
@@ -672,20 +611,16 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         new_chapter = ch_idx < 0 or chapters[ch_idx]["name"] != name
         if new_chapter:
             ch_idx += 1
-            if ch_idx > 0 and commercial:
+            if ch_idx > 0:
                 tl.overlays.append(Overlay(start, min(CHAPTER_CARD_SECONDS, end - start),
                                            "chapter_card", {"n": ch_idx, "name": name,
                                                             "total": len(chapters) - 1}))
-            elif ch_idx > 0:
-                tl.overlays.append(Overlay(start, min(CHAPTER_CHIP_SECONDS, end - start), "chapter",
-                                           {"n": ch_idx, "name": name}))
         role = _role(ch_idx, len(chapters))
         prev_beat = tl.clips[-1].kind == "beat" if tl.clips else False
 
         if not footage(s):
             tl.clips.append(Clip(start, round(end - start, 3), "beat", beat_files[s.idx],
                                  transition="zoom" if tl.clips else "cut", beat=s.idx))
-            n_clip += 1
             i += 1
             continue
 
@@ -693,7 +628,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         last = i
         if start >= HOOK_SECONDS:
             while (last + 1 < len(beats) and footage(beats[last + 1])
-                   and _joins(beats[last], beats[last + 1], commercial)):
+                   and _joins(beats[last], beats[last + 1])):
                 last += 1
         run = list(range(i, last + 1))
         run_end = bounds[last][1]
@@ -713,7 +648,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
         if run_end > hook_end:
             body, phase = rhythm_cuts(hook_end, run_end, cands, pacing, phase,
                                       first_min=pacing.chapter_open if new_chapter and ch_idx > 0
-                                      else 0.0, calm=_calm(s, commercial))
+                                      else 0.0, calm=_calm(s))
             spans += body
         first = True
         while spans:
@@ -771,11 +706,7 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                                 transition=trans, beat=int(p.get("beat", own.idx)), text=text,
                                 need=bool(p.get("need")), via="fallback", key=key)
                 else:
-                    if commercial:
-                        motion = MOTION_STILL_COMMERCIAL if kind == "still" else MOTION_VIDEO_COMMERCIAL
-                    else:
-                        motions = MOTIONS_STILL if kind == "still" else MOTIONS_VIDEO
-                        motion = motions[n_clip % len(motions)]
+                    motion = MOTION_STILL if kind == "still" else MOTION_VIDEO
                     clip = Clip(round(cursor, 3), round(d, 3), "still" if kind == "still" else "video",
                                 str(p["path"]), src_in=round(float(p.get("start") or 0.0), 3),
                                 motion=motion, transition=trans,
@@ -789,7 +720,6 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                                 license_status=str(p.get("license_status") or ""),
                                 third_party=bool(p.get("third_party")))
                 tl.clips.append(clip)
-                n_clip += 1
                 cursor += d
                 if rest:
                     spans.insert(0, (round(cursor, 3), b))
@@ -804,19 +734,13 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                     hook_end = min(end, HOOK_SECONDS + 0.5)
                     tl.overlays.append(Overlay(start, round(hook_end - start, 3),
                                                "hook", {"lines": lines}))
-            if commercial:
-                own = commercial_overlays(s, start, end - start)
-            else:
-                own = beat_overlays(s, start, end - start)
+            own = beat_overlays(s, start, end - start)
             tl.overlays.extend(_after_hook(own, hook_end))
             if remotion_card(s):
                 tl.overlays.append(card_overlay(s, start, end - start))
         i = last + 1
 
-    if commercial:
-        tl.overlays = space_headlines(tl.overlays)
-    else:
-        tl.punches = punch_times(tl)
+    tl.overlays = space_headlines(tl.overlays)
     if outro:
         path, secs = outro
         tl.clips.append(Clip(total, round(float(secs), 3), "beat", str(path), transition="zoom"))

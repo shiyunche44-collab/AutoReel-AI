@@ -1,19 +1,15 @@
-"""⑩ 合成渲染:镜头拼接 → 字幕烧录 → 旁白混音 → 响度归一化 → 封面。
+"""渲染底层:ffmpeg 调用、静图转镜头、成片混音(`_mix_audio`)、成片完整性检查、封面。
 
-渲染层采用**两段式拼接**:
-1. 先把每个镜头单独归一化到 16:9 横屏(1920×1080)/ 24fps;
-2. 再用 concat demuxer 以 `-c copy` 无损拼接。
-比直接 concat 更稳 —— 生成片段的分辨率/帧率/时间戳可能不一致,
-直接拼会得到花屏或音画漂移。
+画面合成只有一条路:剪辑 v2 的 Remotion 主合成(`edit/render.py`)。旧的逐拍 concat 合成
+(`compose`)在剪辑重构阶段 1 删掉了;这里留下的是两条路共用的部分 ——
+混音单独出 `_render/mix.wav`(loudnorm 不进视频命令,见 CLAUDE.md)、
+`_decodes_clean` / `_audio_intact` / `audio_problem` 放行前检查。
 
-ffmpeg 不在系统 PATH,因此全部通过 `config.FFMPEG_PATH` 显式调用;
-ffprobe 用于时长探测。所有子进程都用 list 形式传参(不过 shell),
-避免 Windows 下的引号与注入问题。
+ffmpeg 不在系统 PATH,全部通过 `config.FFMPEG_PATH` 显式调用;子进程都用 list 传参(不过 shell)。
 """
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -22,7 +18,6 @@ from typing import Any
 
 from .. import config, degrade
 from . import final_qa
-from . import timeline as timeline_mod
 
 log = logging.getLogger(__name__)
 
@@ -77,15 +72,6 @@ def _run(args: Sequence[str], *, timeout: int = 1800, cwd: Path | None = None) -
 GRADE_FILTER = "eq=contrast=1.04:saturation=1.06,noise=alls=3:allf=t"
 
 
-def _fontsdir_arg() -> str | None:
-    """构造 libass 的 fontsdir 参数,转义 Windows 盘符冒号。"""
-    fonts = Path(config.FONTS_DIR)
-    if not fonts.is_dir():
-        return None
-    escaped = str(fonts).replace("\\", "/").replace(":", r"\:")
-    return f"fontsdir='{escaped}'"
-
-
 # --------------------------------------------------------------------------
 # 第一段:镜头归一化
 # --------------------------------------------------------------------------
@@ -95,140 +81,6 @@ def _size(size: tuple[int, int] | None) -> tuple[int, int]:
     if not config.frame_is_landscape(out):
         log.warning("渲染画幅不是 16:9:%sx%s", *out)
     return out
-
-
-def _can_copy_video(src: str | Path, w: int, h: int) -> bool:
-    """检查输入镜头是否已满足目标画幅、yuv420p 与 FPS,满足则无需二次重编码视频流。"""
-    if not config.FFPROBE_PATH:
-        return False
-    try:
-        proc = subprocess.run(
-            [str(config.FFPROBE_PATH), "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height,pix_fmt,r_frame_rate",
-             "-of", "csv=p=0", str(src)],
-            capture_output=True, text=True, timeout=15,
-        )
-        if proc.returncode != 0:
-            return False
-        line = (proc.stdout or "").strip().splitlines()[0]
-        parts = line.split(",")
-        return (len(parts) >= 4 and int(parts[0]) == w and int(parts[1]) == h
-                and parts[2] == "yuv420p" and parts[3] in (f"{FPS}/1", str(FPS)))
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def frame_counts(durations: Sequence[float], fps: int = FPS) -> list[int]:
-    """各拍该编成几帧:按**累计**时长的帧边界分配,拼接后画面时间轴 = 拍时长之和(差不过半帧)。
-
-    每拍各自取整(1.422 秒 → 43 帧 = 1.433 秒)会让误差一路累加,68 秒的片画面晚近半秒,
-    数据卡比旁白念到数字晚 0.2-0.4 秒。第 i 拍 = round(cum_i·fps) - round(cum_{i-1}·fps),
-    每拍至少 1 帧(极短的拍挤占后一拍,边界之后照样回到累计值上)。"""
-    out: list[int] = []
-    edge, cum = 0, 0.0
-    for d in durations:
-        cum += max(0.0, float(d))
-        nxt = max(edge + 1, int(round(cum * fps)))
-        out.append(nxt - edge)
-        edge = nxt
-    return out
-
-
-def video_frames(path: str | Path) -> int | None:
-    """视频流实际帧数(数包,不解码);读不出返回 None。"""
-    if not config.FFPROBE_PATH:
-        return None
-    try:
-        proc = subprocess.run(
-            [str(config.FFPROBE_PATH), "-v", "error", "-select_streams", "v:0", "-count_packets",
-             "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
-            capture_output=True, text=True, timeout=60,
-        )
-        return int((proc.stdout or "").strip().splitlines()[0].strip(" ,"))
-    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
-        return None
-
-
-def normalise_clip(src: str | Path, dest: str | Path, *, size: tuple[int, int] | None = None,
-                   trim: float | None = config.SHOT_GRID_SECONDS,
-                   frames: int | None = None) -> bool:
-    """把单个镜头归一化为目标画幅(默认 1080×1920)/ 30fps / yuv420p / 静音音轨。
-
-    竖屏 9:16 素材源分辨率不统一,统一 scale+crop 到目标画幅可保证拼接不花屏。
-    统一生成静音音轨是必需的:concat 要求所有片段的流结构一致。
-    `trim` 为 None 时不截断(横屏解说轨的节拍时长各不相同,已经在渲染时定好);
-    `frames` 给了就精确编成这么多帧(多了截掉,少了重复末帧补齐,见 `frame_counts`)。
-    若原镜头已满足目标分辨率、像素格式与帧率(且帧数正好),视频流直接 `-c:v copy` 免重编码。
-    """
-    w, h = _size(size)
-    if frames is not None:
-        return _fit_clip(src, dest, frames, w, h)
-    if trim is None and _can_copy_video(src, w, h):
-        proc = _run(
-            [
-                "-y", "-v", "error",
-                "-i", str(src),
-                "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-shortest",
-                "-c:v", "copy",
-                "-c:a", "aac", "-b:a", "128k",
-                str(dest),
-            ],
-            timeout=600,
-        )
-        if proc.returncode == 0 and Path(dest).is_file() and Path(dest).stat().st_size > 0:
-            return True
-    proc = _run(
-        [
-            "-y", "-v", "error",
-            # ⚠️ 所有 -i 必须排在输出选项之前。ffmpeg 按位置判定选项归属,
-            #    把 -vf 放在第二个 -i 之前会被当成输入选项并报错。
-            "-i", str(src),
-            "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000",
-            "-vf",
-            (
-                f"scale={w}:{h}:force_original_aspect_ratio=increase,"
-                f"crop={w}:{h},"
-                f"fps={FPS},setsar=1,format=yuv420p"
-            ),
-            "-map", "0:v:0", "-map", "1:a:0",
-            "-shortest",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            "-c:a", "aac", "-b:a", "128k",
-            *(["-t", str(trim)] if trim else []),
-            str(dest),
-        ],
-        timeout=600,
-    )
-    return proc.returncode == 0 and Path(dest).is_file() and Path(dest).stat().st_size > 0
-
-
-def _fit_clip(src: str | Path, dest: str | Path, frames: int, w: int, h: int) -> bool:
-    """归一化并精确到 `frames` 帧。静音音轨按同样时长生成。"""
-    frames = max(1, int(frames))
-    seconds = f"{frames / FPS:.6f}"
-    silent = ["-f", "lavfi", "-t", seconds, "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
-    audio = ["-map", "1:a:0", "-c:a", "aac", "-b:a", "128k", "-t", seconds]
-    if _can_copy_video(src, w, h) and video_frames(src) == frames:
-        proc = _run(["-y", "-v", "error", "-i", str(src), *silent, "-map", "0:v:0",
-                     "-c:v", "copy", *audio, str(dest)], timeout=600)
-        if proc.returncode == 0 and video_frames(dest) == frames:
-            return True
-    # tpad 先在末尾补足够多的重复末帧,-frames:v 再精确截断:短了补、长了裁,一条命令搞定
-    proc = _run(
-        [
-            "-y", "-v", "error", "-i", str(src), *silent,
-            "-vf",
-            (f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},"
-             f"fps={FPS},setsar=1,format=yuv420p,tpad=stop_mode=clone:stop={frames}"),
-            "-map", "0:v:0", "-frames:v", str(frames),
-            "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-            *audio, str(dest),
-        ],
-        timeout=600,
-    )
-    return proc.returncode == 0 and Path(dest).is_file() and Path(dest).stat().st_size > 0
 
 
 #: 静图镜头的动效。连拼背景里按片段 id 散开挑、且不与上一刀相同(explainer.motion_for),
@@ -316,72 +168,8 @@ def still_to_clip(image: str | Path, dest: str | Path, *, seconds: float | None 
     return dest
 
 
-def normalise_all(shot_paths: Sequence[Path], work_dir: Path, *,
-                  size: tuple[int, int] | None = None,
-                  trim: float | None = config.SHOT_GRID_SECONDS,
-                  durations: Sequence[float] | None = None) -> tuple[list[Path], list[str]]:
-    """归一化全部镜头。返回 (成功列表, 警告列表)。
-
-    `durations` 给了(和镜头一一对应)就按 `frame_counts` 把每拍编成精确帧数,
-    拼接后画面时间轴 = 拍时长之和;缓存的 `norm_*.mp4` 帧数不对会重做。"""
-    work_dir.mkdir(parents=True, exist_ok=True)
-    ok: list[Path] = []
-    warnings: list[str] = []
-    targets: list[int | None] = (list(frame_counts(durations)) if durations is not None
-                                 and len(durations) == len(shot_paths) else [None] * len(shot_paths))
-    for i, (src, frames) in enumerate(zip(shot_paths, targets, strict=True)):
-        dest = work_dir / f"norm_{i:03d}.mp4"
-        if dest.is_file() and dest.stat().st_size > 0 and (frames is None
-                                                           or video_frames(dest) == frames):
-            ok.append(dest)
-            continue
-        try:
-            if normalise_clip(src, dest, size=size, trim=trim, frames=frames):
-                ok.append(dest)
-            else:
-                warnings.append(f"镜头 {i} 归一化失败,已跳过")
-        except Exception as exc:  # noqa: BLE001
-            warnings.append(f"镜头 {i} 归一化异常:{exc}")
-    return ok, warnings
-
-
-#: 章节交界短叠化的秒数
-DISSOLVE_SECONDS = 0.25
-
-
-def _dissolve_heads(clips: Sequence[Path], starts: Sequence[int], work_dir: Path,
-                    size: tuple[int, int] | None = None) -> list[Path]:
-    """这几个镜头的开头从上一镜最后一帧叠化进来。不改任何镜头的时长,旁白和字幕不受影响;
-    只动画面,静音音轨原样带过。某一处做失败就留硬切,不拦成片。"""
-    out = list(clips)
-    for k in starts:
-        if not 0 < k < len(clips):
-            continue
-        dest = work_dir / f"dissolve_{k:03d}.mp4"
-        graph = (f"[0:v]tpad=stop_mode=clone:stop_duration=1,trim=duration={DISSOLVE_SECONDS},"
-                 f"setpts=PTS-STARTPTS[a];[a][1:v]xfade=transition=fade:"
-                 f"duration={DISSOLVE_SECONDS}:offset=0,format=yuv420p[v]")
-        proc = _run(["-y", "-v", "error", "-sseof", "-0.1", "-i", str(clips[k - 1]),
-                     "-i", str(clips[k]), "-filter_complex", graph, "-map", "[v]", "-map", "1:a:0",
-                     "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-c:a", "copy", str(dest)])
-        want = video_frames(clips[k])
-        if proc.returncode == 0 and dest.is_file() and want is not None \
-                and video_frames(dest) != want:
-            # 叠化后帧数变了会把后面整条画面带偏:裁回原帧数,裁不了就留硬切
-            fitted = work_dir / f"dissolve_{k:03d}_fit.mp4"
-            if not _fit_clip(dest, fitted, want, *_size(size)):
-                log.warning("章节叠化帧数对不上,留硬切: %s", dest.name)
-                continue
-            dest = fitted
-        if proc.returncode == 0 and dest.is_file():
-            out[k] = dest
-        else:
-            log.warning("章节叠化失败,留硬切: %s", (proc.stderr or "")[-200:])
-    return out
-
-
 # --------------------------------------------------------------------------
-# 第二段:拼接 + 字幕 + 混音
+# 成片混音(单独出 mix.wav,再由 Remotion 画面合流)
 # --------------------------------------------------------------------------
 #: 混音电平(2026-11-18 起,配合按情绪选曲的 BGM 底床与少量采样音效):
 #: 旁白先按实测响度用**静态增益**对齐到 NARRATION_LUFS;BGM 底床对齐到比旁白低 BGM_UNDER_LU;
@@ -602,234 +390,6 @@ def _mix_audio(narration_path: Path | None, bgm_path: Path | None, seconds: floa
     return dest, ""
 
 
-def compose(
-    project_id: str,
-    shot_paths: Sequence[Path],
-    *,
-    ass_path: Path | None = None,
-    narration_path: Path | None = None,
-    bgm_path: Path | None = None,
-    output_name: str = "output.mp4",
-    size: tuple[int, int] | None = None,
-    durations: Sequence[float] | None = None,
-    layer_path: Path | None = None,
-    sfx_path: Path | None = None,
-    tail_silent: bool = False,
-    intro_path: Path | None = None,
-    intro_seconds: float = 0.0,
-    dissolve_into: Sequence[int] = (),
-    host: tuple[Path, int, int] | None = None,
-    grade: bool = True,
-) -> RenderResult:
-    """主合成入口。
-
-    `host` = 虚拟主持人层 (concat 清单, x, y),见 host.py:叠在字幕之上、片头标之下;
-    叠失败时整次合成退回不带主持人的版本。
-
-    `intro_path` = 片头品牌条(带透明通道的 PNG,见 intro.py):叠在画面上前 `intro_seconds`
-    秒,淡入淡出;不占时长、不挡旁白,叠失败时整次合成退回不带它的版本。
-
-    `dissolve_into` = 这几个镜头开头从上一镜的最后一帧短叠化进来(章节交界),其余硬切。
-
-    `tail_silent` = 最后一个镜头是片尾卡(没有旁白):混音补静音到总长,BGM 托底并淡出。
-
-    `sfx_path` = 音效轨(sfx.build_track),和旁白 / BGM 一起混音;混失败自动不带音效重混。
-
-    `layer_path` = 带透明通道的花字字幕层(webm,见 caption_layer):给了就 overlay 它,
-    不再烧 ASS;overlay 这一遍失败会退回 ASS 字幕重合。
-
-    `durations` 给了就是逐镜头时长不等的横屏解说轨:镜头不再截成 6 秒,
-    成片总长 = 各镜时长之和。
-    """
-    project_dir = config.project_dir(project_id)
-    output = project_dir / output_name
-    # **原子写**:ffmpeg 先写临时文件,解码校验过了再改名。
-    #
-    # 直接写 output.mp4 的话,进程在编码中途被杀(README:托管后台任务有
-    # 1 小时上限)会留下半截文件 —— 而 `has_output` 只看"文件在不在",
-    # 会把一个打不开的坏片当成成片报出去。改名是原子的,读者要么看到
-    # 完整的成片,要么看不到。
-    #
-    # 临时文件**保留原扩展名**:ffmpeg 靠扩展名推断封装格式,
-    # 叫 "output.mp4.part" 它会直接报 "Unable to find a suitable output format"。
-    tmp_output = project_dir / f"{Path(output_name).stem}.part{Path(output_name).suffix}"
-    work_dir = project_dir / "_render"
-    w, h = _size(size)
-
-    if not shot_paths:
-        return RenderResult(ok=False, warnings=["没有可用的成片镜头"])
-
-    normalised, warnings = normalise_all(list(shot_paths), work_dir, size=(w, h),
-                                         trim=None if durations else config.SHOT_GRID_SECONDS,
-                                         durations=durations)
-    if not normalised:
-        return RenderResult(ok=False, warnings=warnings + ["所有镜头归一化失败"])
-
-    if narration_path is None:
-        # 没有旁白的成片等于没有解说。允许它产出来(TTS 全部失败时就是这种),
-        # 但一定要让人看见,而不是事后才发现成片是哑的。
-        if bgm_path is None or not Path(bgm_path).is_file():
-            warnings.append("没有旁白也没有 BGM,成片是哑片(有音轨、没声音)")
-        else:
-            warnings.append("没有旁白音轨,成片将只有背景音乐")
-    elif not Path(narration_path).is_file():
-        warnings.append(f"旁白文件不存在,成片将没有解说声:{narration_path}")
-
-    if len(normalised) == len(shot_paths):
-        normalised = _dissolve_heads(normalised, dissolve_into, work_dir, size=(w, h))
-    concat_file = timeline_mod.concat_list_file(normalised, work_dir / "concat.txt")
-    total_seconds = sum(durations) if durations else config.SHOT_GRID_SECONDS * len(normalised)
-
-    # 音频先单独混好(原因见 _mix_audio),主命令只负责视频 + 封装现成的音轨
-    mix_path, mix_err = _mix_audio(narration_path, bgm_path, total_seconds, work_dir / "mix.wav",
-                                   sfx_path=sfx_path, pad=tail_silent)
-    if mix_err and sfx_path:
-        warnings.append("音效混入失败,改为不带音效")
-        mix_path, mix_err = _mix_audio(narration_path, bgm_path, total_seconds, work_dir / "mix.wav",
-                                       pad=tail_silent)
-    if mix_err:
-        warnings.append(f"旁白/BGM 混音失败,成片将没有声音:{mix_err}")
-
-    inputs: list[str] = ["-f", "concat", "-safe", "0", "-i", str(concat_file)]
-    if mix_path:
-        inputs += ["-i", str(mix_path)]
-
-    # 视频滤镜链:拼接后的视频 → 归一化 → 可选烧字幕
-    vf_parts = [f"scale={w}:{h}", f"fps={FPS}", "setsar=1", "format=yuv420p"]
-    if config.GRADE_ENABLED and grade:
-        vf_parts.append(GRADE_FILTER)
-    use_layer = bool(layer_path and Path(layer_path).is_file())
-    ass_filter = None if use_layer else _build_ass_filter(ass_path, project_dir)
-    if ass_filter:
-        vf_parts.append(ass_filter)
-    vf = ",".join(vf_parts)
-    nxt = 2 if mix_path else 1
-    chain = f"[0:v]{vf}[v0]"
-    if use_layer:
-        # 花字层是 vp8+alpha:ffmpeg 自带的 vp8 解码器会丢掉 alpha,必须指定 libvpx
-        inputs += ["-c:v", "libvpx", "-i", str(layer_path)]
-        chain += f";[v0][{nxt}:v]overlay=eof_action=pass:format=auto[v1]"
-        nxt += 1
-    else:
-        chain += ";[v0]null[v1]"
-    use_host = bool(host and Path(host[0]).is_file())
-    if use_host and host:
-        inputs += ["-f", "concat", "-safe", "0", "-i", str(host[0])]
-        chain += (f";[{nxt}:v]format=rgba[host];"
-                  f"[v1][host]overlay={host[1]}:{host[2]}:eof_action=pass:format=auto[v1h]")
-        nxt += 1
-    else:
-        chain += ";[v1]null[v1h]"
-    use_intro = bool(intro_path and Path(intro_path).is_file() and intro_seconds > 0)
-    if use_intro:
-        fo = max(0.0, intro_seconds - 0.4)
-        inputs += ["-loop", "1", "-t", f"{intro_seconds:.3f}", "-i", str(intro_path)]
-        chain += (f";[{nxt}:v]format=rgba,fade=t=in:st=0:d=0.3:alpha=1,"
-                  f"fade=t=out:st={fo:.3f}:d=0.4:alpha=1[intro];"
-                  "[v1h][intro]overlay=eof_action=pass:format=auto[v2]")
-    else:
-        chain += ";[v1h]null[v2]"
-    filters = chain + ";[v2]format=yuv420p[vout]"
-    if mix_path:
-        audio_map = "1:a"
-    else:
-        # 哑片兜底:拼接流里每拍自带的静音轨(见 _build_audio_graph 的说明)
-        silent, audio_map = _build_audio_graph(False, False, 0.0)
-        filters += f";{silent}"
-
-    args: list[str] = ["-y", "-v", "error", *inputs]
-    args += ["-filter_complex", filters, "-map", "[vout]", "-map", audio_map]
-    args += [
-        "-c:v", "libx264", "-preset", "slow", "-crf", "20",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        "-t", f"{total_seconds:.3f}",
-        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-        str(tmp_output),
-    ]
-
-    def _check(path: Path) -> str | None:
-        """出片前的两道校验:整片解码 + 音轨完整。返回不合格原因。"""
-        if not _decodes_clean(path):
-            # 2026-10-21 实测:同样的参数,管线里合出的成片偶发 H.264 NAL 损坏(满屏
-            # "Invalid NAL unit size"),重合一次就干净。
-            return "成片解码校验未通过"
-        if mix_path:
-            return _audio_intact(path, total_seconds)
-        return None
-
-    proc = _run(args, timeout=2400, cwd=project_dir)
-    problem = _check(tmp_output) if proc.returncode == 0 and tmp_output.is_file() else None
-    if problem:
-        warnings.append(f"{problem},已重新合成一次")
-        tmp_output.unlink(missing_ok=True)
-        proc = _run(args, timeout=2400, cwd=project_dir)
-        problem = _check(tmp_output) if proc.returncode == 0 and tmp_output.is_file() else None
-        if problem:
-            warnings.append(f"重合后仍不合格:{problem},请检查后重新合成")
-    if proc.returncode != 0 or not tmp_output.is_file():
-        if use_host:
-            # 主持人层只是加分项:叠失败就不带它重合,其余参数原样
-            tmp_output.unlink(missing_ok=True)
-            warnings.append(f"主持人层叠加失败,成片不带主持人:{(proc.stderr or '').strip()[-300:]}")
-            retry = compose(
-                project_id, shot_paths,
-                ass_path=ass_path, narration_path=narration_path,
-                bgm_path=bgm_path, output_name=output_name,
-                size=size, durations=durations, layer_path=layer_path, sfx_path=sfx_path,
-                tail_silent=tail_silent, intro_path=intro_path, intro_seconds=intro_seconds,
-                dissolve_into=dissolve_into,
-            )
-            retry.warnings = warnings + (retry.warnings or [])
-            return retry
-        if use_layer:
-            # 花字层 overlay 失败:退回 ASS 字幕重合(ASS 烧录自己的失败由递归那次再兜底)
-            tmp_output.unlink(missing_ok=True)
-            warnings.append(f"花字层叠加失败,改用 ASS 字幕:{(proc.stderr or '').strip()[-300:]}")
-            retry = compose(
-                project_id, shot_paths,
-                ass_path=ass_path, narration_path=narration_path,
-                bgm_path=bgm_path, output_name=output_name,
-                size=size, durations=durations, layer_path=None, sfx_path=sfx_path,
-                tail_silent=tail_silent, intro_path=intro_path, intro_seconds=intro_seconds,
-                dissolve_into=dissolve_into, host=host,
-            )
-            retry.warnings = warnings + (retry.warnings or [])
-            return retry
-        # 字幕烧录是 Windows 上最容易出问题的一环,失败时退化为"无字幕重试"
-        if ass_filter:
-            # 递归那次的 warnings 是新的:不把这条带回去,成片会悄悄没字幕、render.json 里却一条警告都没有
-            warnings.append(f"烧录字幕失败,已输出无字幕版本:{(proc.stderr or '').strip()[-300:]}")
-            retry = compose(
-                project_id, shot_paths,
-                ass_path=None, narration_path=narration_path,
-                bgm_path=bgm_path, output_name=output_name,
-                size=size, durations=durations, sfx_path=sfx_path, tail_silent=tail_silent,
-                intro_path=intro_path, intro_seconds=intro_seconds,
-                dissolve_into=dissolve_into, host=host,
-            )
-            retry.warnings = warnings + (retry.warnings or [])
-            return retry
-        # 别把半截文件留在那儿 —— 它不是成片
-        tmp_output.unlink(missing_ok=True)
-        return RenderResult(
-            ok=False, warnings=warnings + [f"合成失败:{proc.stderr[-500:]}"],
-            log=proc.stderr[-2000:],
-        )
-
-    # 校验过了,改名成正式成片(同卷内是原子替换)
-    os.replace(tmp_output, output)
-    duration = timeline_mod.probe_safe(output, default=0.0)
-    if duration <= 0:
-        warnings.append("成片时长探测失败")
-    if mix_path:
-        warnings.extend(final_qa.inspect(output))
-
-    return RenderResult(
-        ok=True, output_path=output, duration=duration, warnings=warnings,
-        log=proc.stderr[-500:],
-    )
-
-
 def _decodes_clean(video: Path) -> bool:
     """整片解码一遍,有任何错误输出就算不干净。"""
     proc = _run(["-v", "error", "-i", str(video), "-f", "null", "-"], timeout=900)
@@ -885,22 +445,6 @@ def audio_problem(packets_csv: str, expected_seconds: float) -> str | None:
     if total < expected_seconds * AUDIO_MIN_RATIO:
         return f"成片音轨只有 {total:.1f} 秒,应为 {expected_seconds:.1f} 秒"
     return None
-
-
-def _build_ass_filter(ass_path: Path | None, project_dir: Path) -> str | None:
-    """构造 ass 字幕滤镜。路径相对于项目目录,规避 Windows 转义问题。"""
-    if not ass_path or not Path(ass_path).is_file():
-        return None
-    try:
-        rel = Path(ass_path).resolve().relative_to(project_dir.resolve())
-        filename = str(rel).replace("\\", "/")
-    except ValueError:
-        filename = Path(ass_path).name
-
-    fontsdir = _fontsdir_arg()
-    if fontsdir:
-        return f"ass={filename}:{fontsdir}"
-    return f"ass={filename}"
 
 
 # --------------------------------------------------------------------------

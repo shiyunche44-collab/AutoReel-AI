@@ -4,12 +4,11 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from PIL import Image
 
 from app import config
 from app.categories import load_profile
 from app.models import ShotSpec
-from app.pipeline import overlays, variety
+from app.pipeline import variety
 from app.pipeline.explainer import beat_render
 from app.team import editor
 
@@ -109,26 +108,6 @@ def test_ledger_rows_use_narration_when_no_card():
     ]
     _, where = beat_render.chapters_of(specs)
     assert beat_render.ledger_rows(specs, where, 1) == [("轴距", "3260毫米")]
-
-
-def test_ledger_draws_top_left_onto_existing_bar(tmp_path):
-    size = (1920, 1080)
-    bar = overlays.chapter_bar([("开头", 3), ("尺寸", 30), ("结论", 5)], 1, size,
-                               tmp_path / "bar.png")
-    before = Image.open(bar).convert("RGBA")
-    overlays.ledger([("车长", "5457毫米"), ("轴距", "3260毫米")], "尺寸", size, bar)
-    after = Image.open(bar).convert("RGBA")
-    assert after.size == size
-    box = (0, 0, size[0] // 3, size[1] // 2)
-    assert after.crop(box).getbbox() is not None            # 左上角画了东西
-    right = (size[0] // 2, 0, size[0], size[1] // 2)
-    assert after.crop(right).tobytes() == before.crop(right).tobytes()  # 别处没动
-
-    # 没有行、竖屏:原样不动
-    plain = overlays.chapter_bar([("开头", 3), ("结论", 5)], 0, size, tmp_path / "plain.png")
-    raw = Image.open(plain).tobytes()
-    overlays.ledger([], "尺寸", size, plain)
-    assert Image.open(plain).tobytes() == raw
 
 
 # --------------------------------------------------------------------------

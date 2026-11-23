@@ -1,21 +1,17 @@
-"""花字字幕层:把字幕 cue 渲成带透明通道的 webm,成片时 overlay 到画面上。
+"""字幕切句 + Remotion 运行环境。
 
-轻包装(`looks.Look.sub_layer`)用它代替 ASS 字幕:关键词(数字 / 价格 / 车型代号)
-变强调色并弹出放大,整句弹入。组件在 `remotion/src/Layer.jsx`,这里只负责
- - 把 cue 切成短句、标出关键词、写成 props(`build_layer`);
- - 调 Remotion CLI 渲染 vp8+alpha(`render_layer`,按内容哈希缓存)。
+ - `build_layer`:字幕 cue 切成短句(每条至多 `limit` 字)、可选标出关键词,写成 Remotion 的字幕 props;
+   剪辑 v2 时间线的字幕由它出(`edit.project.captions_for`)。
+ - `available` / `browser` / `_env`:Remotion CLI 能不能跑、用哪个浏览器、子进程环境
+   (整片合成 `edit/render.py` 用)。
 
-Remotion 不可用(没有 Node 22+ / 没装依赖 / 渲染失败)时返回 None,调用方退回 ASS 字幕,
-不拦出片。
+以前这里还把字幕单独渲成透明 webm 叠在旧合成上(`Layer` 组件);旧合成退役后一起删了。
 """
 from __future__ import annotations
 
-import hashlib
-import json
 import logging
 import os
 import re
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -26,11 +22,8 @@ _log = logging.getLogger(__name__)
 
 REMOTION_DIR = Path(__file__).resolve().parents[2] / "remotion"
 _CLI = Path("node_modules") / "@remotion" / "cli" / "remotion-cli.js"
-#: 版本进缓存键:组件改了(升这个数)旧缓存作废
-LAYER_VERSION = 2
 #: 单条显示字幕的字数上限(对标中位约 9 字,留一点余量)
 MAX_CHARS = 12
-RENDER_TIMEOUT = int(os.getenv("REMOTION_TIMEOUT", "1800"))
 
 #: 关键词:数字(带单位)、车型/配置代号(YU7、L2、800V)
 _HOT = re.compile(
@@ -105,7 +98,7 @@ def build_layer(cues: Sequence[Mapping[str, Any]], size: tuple[int, int], fps: i
                 accent: tuple[int, int, int], *, duration: float | None = None,
                 limit: int = MAX_CHARS, hot: bool = True) -> dict[str, Any]:
     """字幕 cue(旁白每句一条)→ Remotion props。长句切短(每条至多 `limit` 字),时间按字数比例分。
-    `hot=False`:不标关键词(整条一个词,剪辑 v2 的 commercial 白字字幕用)。"""
+    `hot=False`:不标关键词(整条一个词,剪辑 v2 的白字字幕用)。"""
     shown: list[dict[str, Any]] = []
     for cue in cues:
         start, end = float(cue["start"]), float(cue["end"])
@@ -172,11 +165,6 @@ def available() -> tuple[bool, str]:
     return True, "Remotion 可用"
 
 
-def _cache_key(layer: Mapping[str, Any]) -> str:
-    blob = json.dumps([LAYER_VERSION, layer], sort_keys=True, ensure_ascii=False)
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
-
-
 def _env() -> dict[str, str]:
     env = dict(os.environ, REMOTION_TELEMETRY="off", NO_COLOR="1")
     node = config.motion_node()
@@ -187,38 +175,3 @@ def _env() -> dict[str, str]:
     return env
 
 
-def render_layer(layer: Mapping[str, Any], work_dir: Path) -> Path | None:
-    """渲成 `work_dir/captions_<hash>.webm`(vp8 + alpha)。失败 / 不可用返回 None。"""
-    if not layer.get("cues"):
-        return None
-    ok, why = available()
-    if not ok:
-        _log.info("花字层跳过:%s", why)
-        return None
-    work_dir.mkdir(parents=True, exist_ok=True)
-    key = _cache_key(layer)
-    out = work_dir / f"captions_{key}.webm"
-    if out.is_file() and out.stat().st_size > 0:
-        return out
-    props = work_dir / f"captions_{key}.json"
-    props.write_text(json.dumps(layer, ensure_ascii=False), encoding="utf-8")
-    tmp = work_dir / f"captions_{key}.part.webm"
-    cmd = [
-        config.motion_node(), str(REMOTION_DIR / _CLI), "render", "src/index.jsx", "Layer", tmp.as_posix(),
-        "--codec=vp8", "--pixel-format=yuva420p", "--image-format=png",
-        f"--props={props.as_posix()}", f"--browser-executable={browser()}",
-        "--log=error", "--overwrite",
-    ]
-    try:
-        proc = subprocess.run(cmd, cwd=REMOTION_DIR, env=_env(), capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=RENDER_TIMEOUT)
-    except (OSError, subprocess.SubprocessError) as exc:
-        _log.warning("花字层渲染失败:%s", exc)
-        tmp.unlink(missing_ok=True)
-        return None
-    if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
-        _log.warning("花字层渲染失败:%s", (proc.stderr or proc.stdout or "")[-300:])
-        tmp.unlink(missing_ok=True)
-        return None
-    os.replace(tmp, out)
-    return out

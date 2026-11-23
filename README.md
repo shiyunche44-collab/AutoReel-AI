@@ -159,7 +159,7 @@ powershell -ExecutionPolicy Bypass -File scripts\serve.ps1 -Port 8848
 
 ### 剪辑 v2(试点,默认关)
 
-`EDIT_V2=1` 后竖屏成片改由 Remotion 按统一时间线合成:实拍在分句处切成 1–3 秒的子镜头、每刀按它那半句取材(按半句推视角,画面由 Claude 看刀表拼图钉选),开头 3 秒快切钩子,换章 whip 转场,叠加层和花字字幕都是 Remotion 动效。失败自动退回旧合成。需要先在 `remotion/` 下 `npm ci`。建议在 `.env` 配 `EDIT_V2_FONT_FILE` 指向一个粗黑体文件(如思源黑体 Heavy),否则字体随机器变化。设计和后续阶段见 [docs/edit-v2.md](docs/edit-v2.md)。
+成片由 Remotion 按统一时间线合成(唯一的合成路径):实拍在分句处切成 1–3 秒的子镜头、每刀按它那半句取材(按半句推视角,画面由 Claude 看刀表拼图钉选),开头 3 秒快切钩子,换章 whip 转场,叠加层和花字字幕都是 Remotion 动效。需要先在 `remotion/` 下 `npm ci`,没装合成直接失败。建议在 `.env` 配 `EDIT_V2_FONT_FILE` 指向一个粗黑体文件(如思源黑体 Heavy),否则字体随机器变化。设计和后续阶段见 [docs/edit-v2.md](docs/edit-v2.md)。
 
 ### 门禁 B 和收尾
 
@@ -211,7 +211,7 @@ python tests/test_profile_vocab.py --regen
 ### 不让每条片子都长一个样
 
 - **变体**（`pipeline/variety.py`）：每个项目选一种开场（冲突三段式 / 问题 / 场景冷开 / 破除说法 / 硬数字）和一种结尾（提问或预告 / 二选一 / 下期预告 / 一句判决 / 决策卡），会避开同品类最近 4 条用过的组合。有打法手册时按效果加权。
-- **视觉包**（`pipeline/looks.py`）：工程 HUD（默认）、暗场电影、工程蓝图、杂志编排，另有只能手动指定的「轻包装」（无常驻章节条、白字描边字幕、信息靠口播）。每个包整套换掉面板、字幕、broll 样式、概念模版和 BGM 曲风。在项目页挑选，样图在 `app/web/static/looks/`。
+- **视觉包**（`pipeline/looks.py`）：只有一套「博主风」：满屏调色实拍、关键数字和判断上大字、白字无底字幕、纸面图表，配乐和音效默认开。老项目存的 hud / lite / commercial 等包名都回到它。概念动画的模版风格仍可单独换（`concept_styles`）。
 - **热点选题**（`pipeline/topics.py` + `providers/trends.py`）：4 个热点源各自独立失败、缓存 2 小时。只推荐出现在热点里的车，并附上证据。证据会随项目进入事实采集。
 
 ### 脚本规则（`pipeline/script_gen/`）
@@ -418,7 +418,7 @@ app/
     explainer/           逐拍版式、核对、时长、渲染、合成（planning_a/b / beat_render / ffmpeg 等）
     rhythm.py            节奏体检
     variety.py / looks.py   开场结尾变体、视觉包
-    cards.py / overlays.py / overlays_portrait.py / hud.py   本地绘制的叠加层
+    cards.py / overlays.py   逐拍兜底数据卡、数字拆分(叠加层都在 Remotion 里画)
     motion.py / motion_assets.py / concept_styles.py         概念动画
     library/ / vision_verdict.py / logo_detect.py            素材池（含授权闸门 licensing.py）
     narration.py / voice_qa.py / render.py / final_qa.py / timeline.py   旁白、质检、ffmpeg 合成、成片 QA、字幕

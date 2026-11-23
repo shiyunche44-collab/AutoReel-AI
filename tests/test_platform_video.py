@@ -293,7 +293,6 @@ def test_proxy_bypasses_domestic_video_domains(monkeypatch):
 def test_still_blocker_guards_portrait_but_exempts_mechanism(monkeypatch):
     from app.pipeline import orchestrator
 
-    monkeypatch.setenv("EDIT_V2", "all")
     monkeypatch.setattr(orchestrator.config, "GATE_B_STILL_MAX", 0.35)
     monkeypatch.setattr(orchestrator.explainer, "footage_mix",
                         lambda pid, specs: {"still_ratio": 0.9})

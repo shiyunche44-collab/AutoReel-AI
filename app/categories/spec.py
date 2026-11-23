@@ -129,7 +129,8 @@ class ThemeSpec:
     #: 只在这个细分里选车(名单在 vocab.segments)。主编排这个片型时不看全市场榜单,
     #: 按名单轮着做,连更成一个垂直合集
     segment: str = ""
-    #: 左上角常驻参数清单:本章讲过的参数逐条累加在屏幕上(横屏;见 beat_render.ledger_rows)
+    #: 左上角常驻参数清单:本章讲过的参数逐条累加(数据见 beat_render.ledger_rows)。
+    #: 只有已删的旧合成画过;剪辑 v2 还没接上,开着也不上屏
     ledger: bool = False
 
     @property

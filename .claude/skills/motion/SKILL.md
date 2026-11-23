@@ -55,7 +55,7 @@ python -m app.cli motion render <pid> <beat>             # 整段 mp4 预览(几
   - 元素：`HF.el` / `HF.svg` / `HF.add`
   - 车：`HF.carRig`（车滑入、X 光扫描）
   - 标注和数字：`HF.callout`（引线标注）、`HF.bigNumber` + `HF.countHero`（数字滚动，滚完必须回到原文）
-  - 标题和出处：`HF.header` / `HF.footnote`
+  - 出处：`HF.footnote`。片段只出**裸画面**：标题、大字、字幕、章节都由 Remotion 层叠加，`HF.header` 默认不上屏（数据里 `chrome: true` 才画，只给老片段单独预览用），别在片段里另写标题
   - 运动：`HF.flowDots`（沿折线流动的光点，适合电流、冷却液）、`HF.drive`（逐帧驱动）、`HF.camera`（慢推）
   - 收尾：`HF.exit`、`HF.grain`
   - 颜色：`HF.c("acc", 0.5)`，给 SVG 和补间用
@@ -66,7 +66,7 @@ python -m app.cli motion render <pid> <beat>             # 整段 mp4 预览(几
 ## 看图自审（每次 snapshot 后都要过一遍）
 - 0.15、0.5、0.95 三个时刻分别是：开场有没有东西，中段信息完不完整，结尾是不是干净退场。
 - 文字有没有溢出或互相压住，数字是不是和事实原文**一字不差**，单位有没有掉。
-- 竖屏要看标题区和字幕区（`HF.safe`）有没有被占，右下角的按钮区有没有放字。
+- 竖屏要看字幕区（`HF.safe`）有没有被占，右下角的按钮区有没有放字。画面里不该出现标题条、章节号。
 - 一屏只讲一件事，最多 3 个标注。旁白讲什么，画面就动什么，别做与旁白无关的炫技。
 - 满意以后再 `render` 一次，看整段动效节奏，用 `ffmpeg -v error -i x.mp4 -f null -` 检查有无错误。
 - 正式成片里，片段会压在这一拍的实拍或影棚底上（取决于 `hf-bg`）。snapshot 用的是暗色底，颜色对比要留余量。

@@ -3,7 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from app import config
-from app.pipeline import narration
+from app.pipeline import looks, narration
 from app.providers import bgm_source
 
 
@@ -31,7 +31,7 @@ def test_own_bgm_auto_collects_when_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(bgm_source, "collect", fake_collect)
     profile = SimpleNamespace(name="auto_long", bgm_genres=("tech",))
     assert narration._own_bgm("p1", profile).name == "mixkit_1.mp3"
-    assert seen["genres"] == ("tech",)
+    assert seen["genres"] == looks.current().bgm_genres
 
 
 def test_own_bgm_none_without_tracks_or_genres():

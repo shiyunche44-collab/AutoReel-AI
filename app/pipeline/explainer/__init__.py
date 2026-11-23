@@ -39,9 +39,8 @@ from collections.abc import Sequence  # noqa: F401
 from ... import config, db, degrade  # noqa: F401
 from ...categories import CategoryProfile, Vocab  # noqa: F401
 from ...models import Fact, ScriptSegment, ShotSpec  # noqa: F401
-from .. import aspect, cards, knobs, library, looks, motion, motion_assets, narration, intro, outro, overlays, rhythm  # noqa: F401
+from .. import aspect, cards, knobs, library, looks, motion, motion_assets, narration, outro, overlays, rhythm  # noqa: F401
 from .. import render as render_mod  # noqa: F401
-from .. import host as host_mod  # noqa: F401
 from .. import variety  # noqa: F401
 from ..grounding import numbers_in  # noqa: F401
 
@@ -145,8 +144,6 @@ from .ffmpeg import (  # noqa: E402,F401
 )
 from .beat_render import (  # noqa: E402,F401
     _broll_base,
-    _frames_listing,
-    _stat_listing,
     beat_role,
     chapters_of,
     concept_card,
@@ -154,12 +151,9 @@ from .beat_render import (  # noqa: E402,F401
     ledger_rows,
     concept_style_of,
     hook_background,
-    layout_filter,
     portrait_concept_style,
     render_beat,
     chapter_starts,
-    sting_for,
-    with_sting,
 )
 from .footage import (  # noqa: E402,F401
     beat_pieces,
@@ -435,12 +429,6 @@ def _render_pending(project_id: str, specs: Sequence[ShotSpec], *, subject: str,
     # 画幅是项目属性(创建时定),不是品类属性
     project = db.get_project(project_id) or {}
     size = aspect.frame_size(project)
-    # 竖屏标题区常驻的大标题:脚本阶段 LLM 起的片名
-    headline = str(project.get("title") or "") if aspect.is_portrait(project) else ""
-    # 片型开了常驻参数清单(横屏才画):本章讲过的参数逐条累加在左上角
-    theme_name = str(project.get("theme") or "")
-    use_ledger = (theme_name in profile.themes and profile.theme_spec(theme_name).ledger
-                  and not aspect.is_portrait(project))
     done, errors = [], []
     notes: list[str] = []
     waiting: list[str] = []
@@ -489,18 +477,13 @@ def _render_pending(project_id: str, specs: Sequence[ShotSpec], *, subject: str,
         bgs = bg_cache[car]
         try:
             path, pieces = render_beat(s, subject=car, size=size,
-                                       out_dir=out_dir, chapters=chapters,
-                                       chapter_idx=where[pos], used=used,
+                                       out_dir=out_dir, used=used,
                                        card_bg=bgs[s.idx % len(bgs)] if bgs else None,
-                                       recent=recent,
-                                       sting=sting_for(specs, where, chapters, s.idx),
-                                       style=style, headline=headline, notes=notes,
+                                       recent=recent, style=style, notes=notes,
                                        ranges=profile.vocab.concept_ranges,
                                        role=beat_role(where, pos, len(chapters)),
                                        project_id=project_id,
-                                       mech_run=mech.run_of(specs, pos),
-                                       ledger=ledger_rows(specs, where, pos) if use_ledger
-                                       else None)
+                                       mech_run=mech.run_of(specs, pos))
         except (render_mod.RenderError, RuntimeError, OSError) as exc:
             errors.append(f"第 {s.idx} 拍:{exc}")
             db.update_shot(project_id, s.idx, "draft", status="failed", error=str(exc)[:500])
@@ -685,86 +668,6 @@ def cover_meta(project_id: str, profile: CategoryProfile, total: float) -> dict[
     return {"kicker": kicker, "subtitle": subtitle, "price_fact": fact_id}
 
 
-def _caption_layer(project_dir: Path, nar: dict, size: tuple[int, int], total: float) -> Path | None:
-    """当前 look 用花字字幕层(Remotion)就渲一份;没开 / 渲不出来返回 None,成片退回 ASS 字幕。"""
-    lk = looks.current()
-    if not lk.sub_layer or not nar.get("cues"):
-        return None
-    from .. import caption_layer
-
-    try:
-        layer = caption_layer.build_layer(nar["cues"], size, render_mod.FPS, lk.accent, duration=total)
-        return caption_layer.render_layer(layer, project_dir / "_captions")
-    except Exception:  # noqa: BLE001 —— 花字只是加分项,不能让成片失败
-        _log.warning("花字层生成失败,退回 ASS 字幕", exc_info=True)
-        degrade.note("captions.to_ass", "花字层生成失败")
-        return None
-
-
-def _reveal_sfx_times(beats: Sequence[ShotSpec]) -> list[float]:
-    """收集各拍上屏数字/卡片首次跳出时的全片绝对秒数,供音效轨叠加轻提示音。"""
-    out: list[float] = []
-    acc = 0.0
-    for s in beats:
-        ov = s.overlay or s.card or {}
-        if s.layout == "stat" and isinstance(ov.get("at"), (int, float)):
-            out.append(round(acc + float(ov["at"]), 3))
-        elif s.layout in ("panel", "card", "concept", "mech"):
-            for r in [*(ov.get("marks") or []), *(ov.get("rows") or [])]:
-                if isinstance(r, dict) and isinstance(r.get("at"), (int, float)):
-                    out.append(round(acc + float(r["at"]), 3))
-                    break
-        acc += max(0.0, float(s.duration or 0.0))
-    return out
-
-
-def _sfx_track(project_dir: Path, nar: dict, size: tuple[int, int], beats: Sequence[ShotSpec],
-               total: float) -> Path | None:
-    """当前 look 要音效就摆一条音效轨(章节 whoosh + 关键词/上屏数字 pop);没开 / 失败返回 None,成片不带音效。"""
-    lk = looks.current()
-    if not config.SFX_ENABLED or not lk.sfx or not nar.get("cues"):
-        return None
-    from .. import caption_layer, sfx
-
-    try:
-        layer = caption_layer.build_layer(nar["cues"], size, render_mod.FPS, lk.accent, duration=total)
-        chapters, _ = chapters_of(beats)
-        starts, acc = [], 0.0
-        for _, dur in chapters:
-            starts.append(acc)
-            acc += dur
-        reveals = _reveal_sfx_times(beats)
-        return sfx.build_track(sfx.events_for(layer["cues"], starts, reveal_times=reveals), total,
-                               project_dir / "_render" / "sfx.wav")
-    except Exception:  # noqa: BLE001 —— 音效只是加分项
-        _log.warning("音效轨生成失败,成片不带音效", exc_info=True)
-        return None
-
-
-def _dissolve_targets(beats: Sequence[ShotSpec]) -> list[int]:
-    """章节交界短叠化:整屏卡片与概念动画自带入场动效,不叠化(避免与上一拍实拍画面糊在一起)。"""
-    return [k for k in chapter_starts(beats)
-            if 0 <= k < len(beats) and beats[k].layout not in ("card", "concept", "mech")]
-
-
-def _normalised(project_dir: Path, shots: Sequence[Path], size: tuple[int, int],
-                durations: Sequence[float]) -> list[Path] | None:
-    """先把各拍归一化好(render.compose 会直接复用 `_render/norm_*.mp4`),给主持人层量画面
-    实际时长。`durations` 要和传给 compose 的一致(含片尾卡),两边才是同一批帧数精确的缓存。
-    有一拍失败就返回 None,主持人层退回按拍时长。"""
-    try:
-        ok, _ = render_mod.normalise_all(list(shots), project_dir / "_render", size=size, trim=None,
-                                         durations=durations)
-    except Exception:  # noqa: BLE001 —— 只是给主持人层对时间,失败了 compose 自己会再试
-        return None
-    return ok if len(ok) == len(shots) else None
-
-
-def _host_seed(project_id: str) -> int:
-    """眨眼节奏按项目固定,重合成不变。"""
-    return sum(ord(c) for c in project_id)
-
-
 def compose(project_id: str, specs: Sequence[ShotSpec], profile: CategoryProfile,
             title: str, llm: Any = None, subjects: Sequence[str] = ()) -> dict[str, Any]:
     """成片:拼各拍 + 旁白/BGM 混音 + 字幕。旁白在门禁 A 之后已经生成好了。
@@ -778,102 +681,17 @@ def compose(project_id: str, specs: Sequence[ShotSpec], profile: CategoryProfile
     project_dir = config.project_dir(project_id)
     project = db.get_project(project_id) or {}
     size = aspect.frame_size(project)
-    # 拼接缓存按序号命名,重拍过的拍必须重新归一化
     shutil.rmtree(project_dir / "_render", ignore_errors=True)
-    result = _compose_v2(project_id, specs, rows, nar, project, size, title,
-                         vocab=profile.vocab, subjects=subjects)
-    if result is None:
-        from ..edit import project as edit_project
-
-        # 成片走旧合成:剪辑 v2 的时间线(门禁 B 前取的材)不再算数,使用记录退回逐拍
-        edit_project.supersede(project_id, "成片走了旧合成")
-        result = _compose_v1(project_id, beats, rows, nar, project, project_dir, size)
+    result = _compose(project_id, specs, rows, nar, project, size, title,
+                      vocab=profile.vocab, subjects=subjects)
     return _finish_compose(project_id, specs, profile, title, llm, beats, nar, project,
                            project_dir, size, result)
-
-
-def _compose_v2(project_id: str, specs: Sequence[ShotSpec], rows: dict, nar: dict,
-                project: dict, size: tuple[int, int], title: str, *,
-                vocab: Vocab | None = None,
-                subjects: Sequence[str] = ()) -> Any:
-    """剪辑 v2(`EDIT_V2`,见 pipeline/edit/):没开返回 None;失败记一条事件也返回 None,退回旧合成。
-    取材按门禁 B 前存下的时间线回放(`edit.project.plan`),审片看到的就是成片画面。"""
-    from .. import edit
-
-    if not edit.enabled(aspect.is_portrait(project)):
-        return None
-    from ..edit import project as edit_project
-
-    try:
-        result = edit_project.compose(
-            project_id, specs, rows, nar, size=size,
-            title=str(project.get("title") or title), subject=str(project.get("subject") or ""),
-            output_name=aspect.output_name(project), vocab=vocab, subjects=subjects)
-    except Exception as exc:  # noqa: BLE001 —— 任何失败都退回旧合成,不拦出片
-        _log.warning("剪辑 v2 合成失败,退回旧合成", exc_info=True)
-        db.add_event(project_id, "edit_v2:fallback", reason=str(exc)[:300])
-        degrade.note("edit_v2.to_v1", f"合成:{exc}", project_id=project_id)
-        return None
-    result.warnings = ["剪辑 v2 合成", *(result.warnings or [])]
-    return result
-
-
-def _recompose_v2(project_id: str, nar: dict, project: dict) -> Any:
-    """上次成片走的是剪辑 v2:沿用它的时间线只换字幕。没开 / 没有时间线 / 失败返回 None。"""
-    from .. import edit
-
-    if not edit.enabled(aspect.is_portrait(project)):
-        return None
-    from ..edit import project as edit_project
-
-    try:
-        result = edit_project.recompose(project_id, nar, output_name=aspect.output_name(project))
-    except Exception as exc:  # noqa: BLE001 —— 退回旧合成
-        _log.warning("剪辑 v2 重合成失败,退回旧合成", exc_info=True)
-        db.add_event(project_id, "edit_v2:fallback", reason=str(exc)[:300])
-        degrade.note("edit_v2.to_v1", f"重合成:{exc}", project_id=project_id)
-        return None
-    if result is None or not result.ok:
-        return None
-    return result
-
-
-def _compose_v1(project_id: str, beats: Sequence[ShotSpec], rows: dict, nar: dict,
-                project: dict, project_dir: Path, size: tuple[int, int]) -> Any:
-    """旧合成:各拍成品 concat + ASS / 花字层 + 主持人层。"""
-    layer_path = _caption_layer(project_dir, nar, size, sum(s.duration for s in beats))
-    sfx_path = _sfx_track(project_dir, nar, size, beats, sum(s.duration for s in beats))
-    shots = [Path(rows[s.idx]["final_path"]) for s in beats]
-    durations = [s.duration for s in beats]
-    card = outro.build(project_dir, size)  # 没开 / 失败都是 None,成片照出
-    badge = intro.build(project_dir, size)
-    if card:
-        shots.append(card[0])
-        durations.append(card[1])
-    result = render_mod.compose(
-        project_id, shots,
-        ass_path=Path(nar["ass_path"]) if nar.get("ass_path") else None,
-        narration_path=Path(nar["narration_path"]) if nar.get("narration_path") else None,
-        bgm_path=Path(nar["bgm_path"]) if nar.get("bgm_path") else None,
-        size=size, durations=durations,
-        output_name=aspect.output_name(project),
-        layer_path=layer_path, sfx_path=sfx_path, tail_silent=bool(card),
-        dissolve_into=_dissolve_targets(beats),
-        intro_path=badge[0] if badge else None, intro_seconds=badge[1] if badge else 0.0,
-        host=host_mod.for_compose(project_dir, nar, size, beats, render_mod.FPS,
-                                  seed=_host_seed(project_id),
-                                  variant=variety.parse(project.get("variant")),
-                                  clips=_normalised(project_dir, shots, size, durations),
-                                  dissolve_into=_dissolve_targets(beats)),
-        grade=False,
-    )
-    return result
 
 
 def _finish_compose(project_id: str, specs: Sequence[ShotSpec], profile: CategoryProfile,
                     title: str, llm: Any, beats: Sequence[ShotSpec], nar: dict, project: dict,
                     project_dir: Path, size: tuple[int, int], result: Any) -> dict[str, Any]:
-    """出片之后:封面、包装、render.json、复盘特征。新旧合成共用。"""
+    """出片之后:封面、包装、render.json、复盘特征。"""
     if not result.ok or not result.output_path:
         raise RuntimeError("合成失败:" + "; ".join(result.warnings or []))
     total = sum(s.duration for s in beats)
@@ -924,9 +742,8 @@ def _finish_compose(project_id: str, specs: Sequence[ShotSpec], profile: Categor
 
 
 def recompose(project_id: str, specs: Sequence[ShotSpec]) -> dict[str, Any]:
-    """只重出成片视频(字幕文字改过了):不动 `_render` 里已归一化的拍、不重做封面和包装。
+    """只重出成片视频(字幕文字改过了):沿用上次的时间线只换字幕,不重做封面和包装。
 
-    各拍成片没变,归一化缓存直接复用;字幕层 / 音效轨按当前 narration.json 重出。
     render.json 在原有内容上更新视频相关字段,封面等其余字段保留。"""
     rows = {r["idx"]: r for r in db.get_shots(project_id, "final")}
     beats = [s for s in specs if s.duration > 0]
@@ -934,48 +751,33 @@ def recompose(project_id: str, specs: Sequence[ShotSpec]) -> dict[str, Any]:
     if missing:
         raise RuntimeError(f"还有 {len(missing)} 拍没有成片:{missing[:12]}")
     nar = db.read_json(project_id, "narration.json", {}) or {}
-    project_dir = config.project_dir(project_id)
     project = db.get_project(project_id) or {}
-    size = aspect.frame_size(project)
-    total = sum(s.duration for s in beats)
-    result = _recompose_v2(project_id, nar, project)
-    if result is not None:
-        payload = {**(db.read_json(project_id, "render.json", {}) or {}), **result.to_dict(),
-                   "narration": nar, **_style(result.output_path, nar, project)}
-        db.write_json(project_id, "render.json", payload)
-        return payload
-    layer_path = _caption_layer(project_dir, nar, size, total)
-    sfx_path = _sfx_track(project_dir, nar, size, beats, total)
-    shots = [Path(rows[s.idx]["final_path"]) for s in beats]
-    durations = [s.duration for s in beats]
-    card = outro.build(project_dir, size)  # 没开 / 失败都是 None,成片照出
-    badge = intro.build(project_dir, size)
-    if card:
-        shots.append(card[0])
-        durations.append(card[1])
-    result = render_mod.compose(
-        project_id, shots,
-        ass_path=Path(nar["ass_path"]) if nar.get("ass_path") else None,
-        narration_path=Path(nar["narration_path"]) if nar.get("narration_path") else None,
-        bgm_path=Path(nar["bgm_path"]) if nar.get("bgm_path") else None,
-        size=size, durations=durations,
-        output_name=aspect.output_name(project),
-        layer_path=layer_path, sfx_path=sfx_path, tail_silent=bool(card),
-        dissolve_into=_dissolve_targets(beats),
-        intro_path=badge[0] if badge else None, intro_seconds=badge[1] if badge else 0.0,
-        host=host_mod.for_compose(project_dir, nar, size, beats, render_mod.FPS,
-                                  seed=_host_seed(project_id),
-                                  variant=variety.parse(project.get("variant")),
-                                  clips=_normalised(project_dir, shots, size, durations),
-                                  dissolve_into=_dissolve_targets(beats)),
-        grade=False,
-    )
+    from ..edit import project as edit_project
+
+    result = edit_project.recompose(project_id, nar, output_name=aspect.output_name(project))
+    if result is None:
+        # 没有上次的时间线(老项目走的是已退役的旧合成):按当前分镜整片重出
+        result = _compose(project_id, specs, rows, nar, project, aspect.frame_size(project),
+                          str(project.get("title") or ""))
     if not result.ok or not result.output_path:
         raise RuntimeError("合成失败:" + "; ".join(result.warnings or []))
     payload = {**(db.read_json(project_id, "render.json", {}) or {}), **result.to_dict(),
                "narration": nar, **_style(result.output_path, nar, project)}
     db.write_json(project_id, "render.json", payload)
     return payload
+
+
+def _compose(project_id: str, specs: Sequence[ShotSpec], rows: dict, nar: dict,
+             project: dict, size: tuple[int, int], title: str, *,
+             vocab: Vocab | None = None, subjects: Sequence[str] = ()) -> Any:
+    """剪辑 v2 主合成(Remotion,见 pipeline/edit/)。取材按门禁 B 前存下的时间线回放
+    (`edit.project.plan`),审片看到的就是成片画面。失败直接抛错:没有旧合成可退了。"""
+    from ..edit import project as edit_project
+
+    return edit_project.compose(
+        project_id, specs, rows, nar, size=size,
+        title=str(project.get("title") or title), subject=str(project.get("subject") or ""),
+        output_name=aspect.output_name(project), vocab=vocab, subjects=subjects)
 
 
 def _style(video: Any, nar: dict, project: dict) -> dict[str, Any]:

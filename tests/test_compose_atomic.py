@@ -56,51 +56,6 @@ def _shot(tmp_path: Path) -> Path:
     return p
 
 
-def test_compose_renames_the_temp_file_into_place(store, monkeypatch):
-    """ffmpeg 写的是 .part,校验过了才改名成 output.mp4。"""
-    tmp_path = store
-    calls = _fake_ffmpeg(monkeypatch)
-    shot = _shot(tmp_path)
-
-    result = render.compose("p_atomic", [shot], size=(1920, 1080), durations=[12.0])
-
-    assert result.ok
-    out = config.project_dir("p_atomic") / "output.mp4"
-    assert out.is_file(), "成片应该在正式位置"
-    # 没有任何一次 ffmpeg 调用是直接写 output.mp4 的
-    for args in calls:
-        if Path(args[-1]).name == "mix.wav":
-            continue  # 单独混音那一步写的是中间文件
-        assert Path(args[-1]).name != "output.mp4", "ffmpeg 不该直接写正式成片"
-        # 临时文件必须保留扩展名 —— ffmpeg 靠它推断封装格式
-        assert Path(args[-1]).suffix in (".mp4", ".mov", ".mkv"), \
-            f"ffmpeg 的输出文件名必须带可识别的扩展名:{args[-1]}"
-    # 临时文件已经被改名走,不该留下
-    assert not list(config.project_dir("p_atomic").glob("*.part.*"))
-
-
-def test_failed_compose_leaves_no_output_and_no_temp(store, monkeypatch):
-    """合成失败:既不留正式成片,也不留半截的临时文件。"""
-    _fake_ffmpeg(monkeypatch, ok=False)
-    shot = _shot(store)
-
-    result = render.compose("p_atomic", [shot], size=(1920, 1080), durations=[12.0])
-
-    assert result.ok is False
-    project = config.project_dir("p_atomic")
-    assert not (project / "output.mp4").exists(), "失败的合成不该产出成片"
-    assert not list(project.glob("*.part.*")), "不该留下半截文件"
-
-
-def test_has_output_is_false_for_a_partial_file(store, monkeypatch):
-    """半截文件不能被当成成片 —— has_output 只看 output.mp4 在不在,
-    所以 output.mp4 必须只在校验通过后才出现。"""
-    _fake_ffmpeg(monkeypatch, ok=False)
-    shot = _shot(store)
-    render.compose("p_atomic", [shot], size=(1920, 1080), durations=[12.0])
-    assert not (config.project_dir("p_atomic") / "output.mp4").is_file()
-
-
 # --------------------------------------------------------------------------
 # 既没旁白也没 BGM
 # --------------------------------------------------------------------------
@@ -133,52 +88,6 @@ def test_audio_graph_with_narration_only():
     assert label == "[aout]"
 
 
-# --------------------------------------------------------------------------
-# 旁白断音(2026-10-23):混音必须单独一条命令,出片前数音频包
-# --------------------------------------------------------------------------
-def test_narration_is_mixed_separately_from_video(store, monkeypatch):
-    """视频与 loudnorm 同一条 ffmpeg 会成段丢音频帧,所以先混出 mix.wav,
-    主命令只封装它,里面不能再有任何音频滤镜。"""
-    calls = _fake_ffmpeg(monkeypatch)
-    monkeypatch.setattr(render, "_audio_intact", lambda p, s: None)
-    nar = store / "narration.wav"
-    nar.write_bytes(b"fake")
-    bgm = store / "bgm.mp3"
-    bgm.write_bytes(b"fake")
-
-    result = render.compose("p_atomic", [_shot(store)], narration_path=nar, bgm_path=bgm,
-                            size=(1920, 1080), durations=[12.0])
-
-    assert result.ok
-    mix_calls = [a for a in calls if Path(a[-1]).name == "mix.wav"]
-    assert len(mix_calls) == 1
-    mix = mix_calls[0]
-    assert "-f" not in mix[:mix.index("-filter_complex")], "混音命令不该带视频输入"
-    assert "[0:a]" in mix[mix.index("-filter_complex") + 1]
-    main = [a for a in calls if Path(a[-1]).suffix == ".mp4" and "concat" in a][-1]
-    graph = main[main.index("-filter_complex") + 1]
-    assert "loudnorm" not in graph and "amix" not in graph
-    assert main[main.index("-map", main.index("[vout]")) + 1] == "1:a"
-
-
-def test_compose_retries_when_audio_track_has_holes(store, monkeypatch):
-    calls = _fake_ffmpeg(monkeypatch)
-    seen: list[int] = []
-
-    def holey(path, seconds):
-        seen.append(1)
-        return "成片音轨有 3 处断档"
-
-    monkeypatch.setattr(render, "_audio_intact", holey)
-    nar = store / "narration.wav"
-    nar.write_bytes(b"fake")
-    result = render.compose("p_atomic", [_shot(store)], narration_path=nar,
-                            size=(1920, 1080), durations=[12.0])
-    assert len(seen) == 2, "不合格要重合一次再验"
-    assert any("断档" in w for w in result.warnings)
-    assert len([a for a in calls if "concat" in a]) == 2
-
-
 def test_audio_problem_finds_timestamp_holes():
     ok = "\n".join(f"{i * 0.021333:.6f},0.021333" for i in range(470))
     assert render.audio_problem(ok, 10.0) is None
@@ -187,27 +96,6 @@ def test_audio_problem_finds_timestamp_holes():
     assert msg and "断档" in msg
     assert "只有" in render.audio_problem("0.0,0.5\n0.5,0.5\n", 10.0)
     assert render.audio_problem("", 10.0) == "成片没有音轨"
-
-
-@pytest.mark.skipif(not (config.FFMPEG_PATH and config.FFMPEG_PATH.is_file()), reason="需要 ffmpeg")
-def test_real_compose_keeps_every_audio_frame(store, monkeypatch):
-    """真 ffmpeg:两段视频 + 10 秒旁白,成片音轨一帧不能少。"""
-    monkeypatch.setattr(render, "_decodes_clean", lambda p: True)
-    shots = []
-    for i in range(2):
-        s = store / f"s{i}.mp4"
-        render._run(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
-                     "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "5",
-                     "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(s)])
-        shots.append(s)
-    nar = store / "nar.wav"
-    render._run(["-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
-                 "-t", "10", str(nar)])
-    result = render.compose("p_real", shots, narration_path=nar, size=(320, 180),
-                            durations=[5.0, 5.0])
-    assert result.ok, result.warnings
-    assert render._audio_intact(result.output_path, 10.0) is None
-    assert not any("断档" in w or "只有" in w for w in result.warnings or [])
 
 
 # --------------------------------------------------------------------------

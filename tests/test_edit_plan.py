@@ -187,7 +187,7 @@ def test_trial_plan_writes_its_own_file(pool):
     assert edit_project.load(PID, trial=True)["plan"]["source"] == "trial"
 
 
-def test_beat_pieces_follow_active_timeline_then_beats_after_supersede(pool):
+def test_beat_pieces_follow_active_timeline(pool):
     db.write_json(PID, "beats/001.json", [{"item_id": "old", "kind": "still", "length": 6.0,
                                            "path": "x.jpg"}])
     db.write_json(PID, "beats/000.json", [{"item_id": "old0", "kind": "still", "length": 3.0,
@@ -198,11 +198,6 @@ def test_beat_pieces_follow_active_timeline_then_beats_after_supersede(pool):
     assert footage.cut_count(PID, SPECS) == len([c for c in tl.clips if c.beat >= 0])
     used = footage.materials_used(PID, SPECS)
     assert {r["item_id"] for r in used["pieces"]} == set(_ids(tl).values())
-
-    edit_project.supersede(PID, "成片走了旧合成")
-    assert edit_project.active(PID) is None
-    by_beat = footage.beat_pieces(PID, SPECS)
-    assert [p["item_id"] for p in by_beat[1]] == ["old"]
 
 
 def test_reset_drops_timeline_and_picks(pool):
@@ -255,7 +250,7 @@ def test_plan_scores_music_and_snaps_cuts_to_the_beat(pool, tmp_path, monkeypatc
     cues = [_cue(0, 0.0, 3.0, "它两秒破百", 0), _cue(1, 3.0, 4.1, "先看外观", 1),
             _cue(2, 4.1, 11.1, "前脸是封闭式格栅侧面线条很低趴", 2)]
     rows = {s.idx: {"draft_path": str(pool.beat)} for s in specs}
-    with edit_project.looks.use("commercial"):
+    with edit_project.looks.use("blogger"):
         tl = edit_project.plan(PID, specs, rows, {"cues": cues}, size=(1920, 1080), title="t",
                                subject="车A")
     bgm = tl.music

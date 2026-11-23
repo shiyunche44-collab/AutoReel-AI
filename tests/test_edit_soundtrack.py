@@ -1,6 +1,8 @@
 """剪辑 v2 的声音接线:配乐 / 音效开关跟着视觉包、换章 whip 吸拍、音效事件取自时间线、底床退路。"""
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from app import config
@@ -27,10 +29,9 @@ def test_switch_parsing(monkeypatch, raw, want):
     assert config._switch("X_SWITCH_TEST") is want
 
 
-def test_commercial_look_wants_music_and_sfx():
-    lk = looks.get("commercial")
+def test_blogger_look_wants_music_and_sfx():
+    lk = looks.get(None)
     assert lk.bgm and lk.sfx and lk.bgm_moods
-    assert not looks.get("lite").bgm  # 旧包不默认配乐
 
 
 def _tl(*clips, overlays=()):
@@ -101,14 +102,13 @@ def test_sfx_events_come_from_hook_whips_and_reveals(tmp_path, monkeypatch):
              overlays=[Overlay(0, 3.5, "hook"), Overlay(5.0, 2.0, "headline"),
                        Overlay(30.0, 2.0, "headline"), Overlay(40.0, 3.0, "stat", {"at": 0.5})])
     project_dir = tmp_path / "p_sfx"
-    with looks.use("commercial"):
-        out = edit_project._sfx(project_dir, tl)
+    out = edit_project._sfx(project_dir, tl)
     assert out == project_dir / "_render" / "sfx.wav"
     # 5 秒的大字离开场太近(<4 秒),让给开场
     assert got["events"] == [(3.0, "open"), (20.0, "whip"), (30.1, "headline"), (41.3, "headline")]
     assert got["seconds"] == 50.0 and got["seed"] == "p_sfx"
-    with looks.use("hud"):
-        assert edit_project._sfx(project_dir, tl) is None  # 旧包没要音效
+    with looks.use(dataclasses.replace(looks.current(), sfx=False)):
+        assert edit_project._sfx(project_dir, tl) is None  # 视觉包不要音效
 
 
 def test_bgm_bed_falls_back_to_narration_track(tmp_path, monkeypatch):
@@ -117,14 +117,13 @@ def test_bgm_bed_falls_back_to_narration_track(tmp_path, monkeypatch):
     old.write_bytes(b"x")
     nar = {"bgm_path": str(old)}
     tl = _tl(Clip(0, 10.0, "video", "a"))
-    with looks.use("commercial"):
-        assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == old  # 没排上配乐
-        tl.music = {"segments": [{"path": "x"}], "duration": 10.0}
-        monkeypatch.setattr(edit_project.music, "render_bed", lambda plan, dest: dest)
-        assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == tmp_path / "bed.wav"
-        monkeypatch.setattr(edit_project.music, "render_bed", lambda plan, dest: None)
-        assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == old  # 渲失败
-    with looks.use("lite"):
+    assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == old  # 没排上配乐
+    tl.music = {"segments": [{"path": "x"}], "duration": 10.0}
+    monkeypatch.setattr(edit_project.music, "render_bed", lambda plan, dest: dest)
+    assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == tmp_path / "bed.wav"
+    monkeypatch.setattr(edit_project.music, "render_bed", lambda plan, dest: None)
+    assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") == old  # 渲失败
+    with looks.use(dataclasses.replace(looks.current(), bgm=False)):
         assert edit_project._bgm(tl, nar, tmp_path / "bed.wav") is None
 
 

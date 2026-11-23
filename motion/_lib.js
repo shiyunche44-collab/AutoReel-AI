@@ -305,7 +305,9 @@
     document.getElementById("root").appendChild(g);
   };
 
-  /** 标题块:眉标(车型 · 栏目)+ 大标题,标题用遮罩从下往上露出 */
+  /** 标题块:眉标(车型 · 栏目)+ 大标题,标题用遮罩从下往上露出。
+   *  剪辑重构阶段 1 起成片只要裸画面(标题 / 大字由 Remotion 层叠加):默认建好但不挂进页面,
+   *  场景里对它的补间和定位照常不报错;数据里 `chrome: true` 才画(老片段单独预览用) */
   HF.header = function (tl, at, opt) {
     opt = opt || {};
     const box = HF.el("div", "hd");
@@ -316,6 +318,7 @@
     const ttl = HF.el("div", "hd-ttl", D.title || "");
     mask.appendChild(ttl);
     box.appendChild(kick); box.appendChild(mask);
+    if (!D.chrome) return box;
     if (HF.virtual) HF.panel.querySelector(".dp-head").appendChild(box); else HF.add(box);
     tl.fromTo(bar, { scaleY: 0 }, { scaleY: 1, duration: 0.35, ease: "power2.out" }, at);
     tl.fromTo(kick.lastChild, { opacity: 0, x: -14 }, { opacity: 1, x: 0, duration: 0.4, ease: "power2.out" }, at + 0.1);
@@ -802,7 +805,7 @@
     const P = HF.portrait;
     // 竖屏:画框下面是文字区。这一拍没有标题 / 标注 / 数字时文字区是空的 ——
     // 画框往下挪到中间;模版说自己能铺高(opt.tall,剖视图)就把画框拉高,别留半屏空底
-    const bare = !D.title && !(Array.isArray(D.marks) && D.marks.length) && !HF.rows.length;
+    const bare = !(D.chrome && D.title) && !(Array.isArray(D.marks) && D.marks.length) && !HF.rows.length;
     const tall = !!(opt && opt.tall);
     const box = !P ? { x: 90, y: 236, w: 1030, h: 659 }
       : tall ? { x: 40, y: 596, w: 1000, h: bare ? 880 : 700 }

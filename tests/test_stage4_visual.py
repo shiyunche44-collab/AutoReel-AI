@@ -1,19 +1,20 @@
 """画面和包装:屏上数字要说过,轻包装按实拍算节奏,转场默认硬切,素材用量随全片重渲清零。"""
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from app import config, db
 from app.categories import load_profile
 from app.models import ScriptSegment, ShotSpec
-from app.pipeline import explainer, looks, render, rhythm, timeline
+from app.pipeline import explainer, looks, render, rhythm
 from app.pipeline.explainer.planning_a import sync_narration
 from app.pipeline.explainer.text import said_overlay
 from app.pipeline.library import select
 from app.pipeline.library.model import Item
 from tests.test_background_conflict import _pool, data_dir  # noqa: F401
 from tests.test_explainer import FakeLLM, _facts, _segments
-from tests.test_motion_visuals import needs_ffmpeg
 
 
 def _spec(idx: int, layout: str = "broll", text: str = "一二三四五", **kw) -> ShotSpec:
@@ -49,7 +50,7 @@ def test_edited_narration_takes_unsaid_numbers_off_screen():
 def _build_lite(items):
     p = load_profile("auto_long")
     segs = _segments(p)
-    with looks.use("lite"):
+    with looks.use("blogger"):
         specs = explainer.build_beats(subject="小米YU7", profile=p, segments=segs, facts=_facts(),
                                       llm=FakeLLM(items(segs)))
     return specs
@@ -88,7 +89,7 @@ def test_lite_does_not_turn_broll_into_panels():
     segs = _segments(p)
     for s in segs:
         s.text, s.fact_refs = "续航835公里。", ["f_1"]
-    with looks.use("lite"):
+    with looks.use("blogger"):
         specs = explainer.build_beats(subject="小米YU7", profile=p, segments=segs, facts=_facts(),
                                       llm=FakeLLM([]))
     assert "panel" not in {s.layout for s in specs}
@@ -96,8 +97,9 @@ def test_lite_does_not_turn_broll_into_panels():
 
 def test_rhythm_counts_cuts_as_change_under_lite():
     specs = [_spec(n, duration=8.0) for n in range(10)]
-    assert rhythm.blockers(specs)  # 全 broll,hud 拦
-    with looks.use("lite"):
+    with looks.use(dataclasses.replace(looks.current(), video_first=False)):
+        assert rhythm.blockers(specs)  # 全 broll,老排法拦
+    with looks.use("blogger"):
         assert rhythm.blockers(specs) == []
         assert rhythm.problems(specs) == []
         assert rhythm.same_run(specs)[0] == 1
@@ -105,18 +107,18 @@ def test_rhythm_counts_cuts_as_change_under_lite():
 
 def test_rhythm_warns_when_overlays_crowd_lite():
     specs = [_spec(0, "highlight", duration=4.0), _spec(1, duration=4.0)]
-    with looks.use("lite"):
+    with looks.use("blogger"):
         assert rhythm.info_seconds_ratio(specs) == 0.5
         assert "信息叠加" in rhythm.problems(specs)[0]
         assert rhythm.report(specs)["info_second_ratio"] == 0.5
 
 
-def test_lite_panels_do_not_count_as_overlay():
+def test_panels_count_as_overlay_only_when_the_look_draws_them():
+    # 博主风里 panel 会画成图表 / 大字,算信息叠加;不画面板的包不算
     specs = [_spec(0, "panel", duration=4.0), _spec(1, duration=4.0)]
-    with looks.use("lite"):
+    assert rhythm.info_seconds_ratio(specs) == 0.5
+    with looks.use(dataclasses.replace(looks.current(), panel=False)):
         assert rhythm.info_seconds_ratio(specs) == 0.0
-    with looks.use("hud"):
-        assert rhythm.info_seconds_ratio(specs) == 0.5
 
 
 @pytest.mark.parametrize("ratio,warns", [(0.5, False), (0.51, True), (None, False)])
@@ -146,7 +148,7 @@ def test_lite_skips_dark_spans_of_any_video(data_dir, tmp_path, monkeypatch):  #
              for n, s in (("title", 10.0), ("car", 30.0))]
     _pool(data_dir, items=items)
     monkeypatch.setattr(select, "_span_dark", lambda path, start, length, launch=True: start < 20.0)
-    with looks.use("lite"):
+    with looks.use("blogger"):
         got = select.fill("测试车", 3.0, hint="exterior")
     assert got and all(p.start >= 30.0 for p in got)
 
@@ -164,18 +166,3 @@ def _clip(path, color: str) -> str:
     return path
 
 
-@needs_ffmpeg
-def test_dissolve_keeps_length_and_audio(tmp_path):
-    a, b = _clip(tmp_path / "a.mp4", "red"), _clip(tmp_path / "b.mp4", "blue")
-    out = render._dissolve_heads([a, b], [1], tmp_path)
-    assert out[0] == a and out[1] != b
-    assert timeline.probe_safe(out[1], default=0.0) == pytest.approx(2.0, abs=0.1)
-    decoded = render._run(["-v", "error", "-i", str(out[1]), "-f", "null", "-"])
-    assert decoded.returncode == 0 and not decoded.stderr
-
-
-@needs_ffmpeg
-def test_dissolve_failure_leaves_the_hard_cut(tmp_path):
-    a = _clip(tmp_path / "a.mp4", "red")
-    missing = tmp_path / "missing.mp4"
-    assert render._dissolve_heads([a, missing], [1], tmp_path) == [a, missing]

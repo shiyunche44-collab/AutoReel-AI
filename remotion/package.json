@@ -1,7 +1,7 @@
 {
   "name": "autoreel-ai-remotion",
   "private": true,
-  "description": "轻包装的透明包装层(花字字幕 / 开场大字 / 章节贴片),由 app/pipeline/remotion_layer.py 调用",
+  "description": "整片合成(剪辑 v2,唯一的合成器),由 app/pipeline/edit/render.py 调用",
   "dependencies": {
     "@remotion/bundler": "4.0.529",
     "@remotion/cli": "4.0.529",

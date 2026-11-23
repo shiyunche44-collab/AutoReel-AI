@@ -756,18 +756,10 @@ def _stage_draft_rendering(c: _Ctx) -> dict[str, Any]:
     return {"state": str(state), **result}
 
 
-def _edit_v2_on(project: dict[str, Any]) -> bool:
-    from . import edit
-
-    return edit.enabled(aspect.is_portrait(project))
-
-
 def _plan_edit(c: _Ctx, specs: Sequence[ShotSpec]) -> bool:
     """剪辑 v2:各拍渲完就把整片的取材定下来,写 edit_timeline.json(门禁 B 的预览、
-    成片合成都按它回放)。没开返回 False;失败记降级、不拦门禁(合成时会再取一次)。"""
+    成片合成都按它回放)。失败记降级、返回 False,不拦门禁(合成时会再取一次)。"""
     project_id = c.project_id
-    if not _edit_v2_on(c.project):
-        return False
     from .edit import project as edit_project
 
     rows = {r["idx"]: r for r in db.get_shots(project_id, "draft")}
@@ -792,7 +784,7 @@ def _still_blocker(project: dict[str, Any], project_id: str,
                    specs: Sequence[ShotSpec]) -> str:
     """剪辑 v2:静图秒数占比超过 `GATE_B_STILL_MAX` 就拦(幻灯片式的片子不放行;机构拆解片除外)。"""
     limit = config.GATE_B_STILL_MAX
-    if limit <= 0 or project.get("theme") == "mechanism" or not _edit_v2_on(project):
+    if limit <= 0 or project.get("theme") == "mechanism":
         return ""
     ratio = float(explainer.footage_mix(project_id, specs).get("still_ratio") or 0.0)
     if ratio <= limit:
@@ -1093,7 +1085,7 @@ def edit_cuts(project_id: str) -> dict[str, Any]:
     from .edit import project as edit_project
 
     saved = edit_project.load(project_id)
-    return {"enabled": _edit_v2_on(db.get_project(project_id) or {}),
+    return {"enabled": True,
             "cuts": edit_project.cuts(project_id), "match": saved.get("match") or {},
             "plan": {k: (saved.get("plan") or {}).get(k)
                      for k in ("source", "planned_at", "replayed", "fresh", "superseded")},
@@ -1110,7 +1102,7 @@ def _replan_edit(project_id: str, project: dict[str, Any], *, source: str,
     specs = _specs(project_id)
     rows = {r["idx"]: r for r in db.get_shots(project_id, "draft")}
     nar = db.read_json(project_id, "narration.json", {}) or {}
-    # 按项目的视觉包重编时间线(不然会把包装换回默认的 hud)
+    # 按项目的视觉包重编时间线(老项目存的已退役包名回到博主风)
     with ledger.tag(project_id=project_id), looks.use(looks.of_project(project_id)):
         edit_project.plan(project_id, specs, rows, nar, size=aspect.frame_size(project),
                           title=str(project.get("title") or ""),

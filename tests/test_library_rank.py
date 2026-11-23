@@ -128,7 +128,7 @@ def test_premium_needs_confirmed_target(files):
     assert library.fill(SUBJECT, 2.0, used={})[0].item_id == "sure"
 
 
-def test_prefer_video_keeps_stills_as_fallback(files):
+def test_prefer_video_keeps_stills_as_fallback(files, photo_first):
     vid, still = files
     _pool([
         Item(id="still1", kind="still", path=str(still), frame=str(still), view="exterior_45",

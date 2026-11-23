@@ -1,5 +1,4 @@
 from app.pipeline import caption_layer as cl
-from app.pipeline import looks
 
 
 def test_split_cue_short_pieces():
@@ -36,20 +35,6 @@ def test_build_layer_timing_covers_cue():
 def test_build_layer_skips_empty_and_inverted():
     cues = [{"start": 1.0, "end": 1.0, "text": "x"}, {"start": 2.0, "end": 3.0, "text": ""}]
     assert cl.build_layer(cues, (1920, 1080), 24, (0, 0, 0))["cues"] == []
-
-
-def test_render_layer_without_cues_is_none(tmp_path):
-    assert cl.render_layer({"cues": []}, tmp_path) is None
-
-
-def test_render_layer_unavailable_returns_none(tmp_path, monkeypatch):
-    monkeypatch.setenv("REMOTION_LAYER", "0")
-    assert cl.render_layer({"cues": [{"start": 0, "end": 1, "words": []}]}, tmp_path) is None
-
-
-def test_no_look_uses_layer_by_default():
-    assert looks.get("lite").sub_layer is False
-    assert not any(lk.sub_layer for lk in looks.LOOKS.values())
 
 
 def test_split_cue_never_cuts_inside_numbers_or_codes():

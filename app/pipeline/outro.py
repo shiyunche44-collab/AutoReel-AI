@@ -1,6 +1,6 @@
 """片尾卡:成片末尾的一张静态结尾卡(行动号召 + 账号署名)。
 
-旁白说完之后才出现,所以不改前面任何一拍的时间;音轨由 `render.compose(tail_silent=True)`
+旁白说完之后才出现,所以不改前面任何一拍的时间;音轨由剪辑 v2 合成(`edit.project.compose`)
 补静音,BGM 托底并在最后淡出。素材和署名都来自配置,不写死品牌。
 """
 from __future__ import annotations

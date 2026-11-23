@@ -1,6 +1,6 @@
 /* 视觉包:面板、数据卡、章节条、字幕、封面、BGM 的整套包装。看示例图,点一下就选定。
  *
- * 示例图是仓库里的静态文件(scripts/look_samples.py 生成)。渲染开始前能换;
+ * 示例图放 app/web/static/looks/<id>.jpg。渲染开始前能换;
  * 之后只显示当前用的是哪套 —— 换了等于整片重画。Web 只读:点一下复制一句话,在 Claude Code 里换。
  */
 import { $, h, icon } from '../ui/dom.js';
@@ -61,6 +61,8 @@ export function initLookPicker(pid) {
       return;
     }
     looks = st.options || [];
+    // 剪辑重构阶段 1 起只有一套博主风,没得挑就不显示
+    if (looks.length < 2) return;
     current = st.look;
     editable = !!st.editable;
     portrait = !!st.portrait;
