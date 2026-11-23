@@ -13,8 +13,9 @@
   兜底(和易车图库同一个登录态,人工 `browser_unblock` 过一次);播放页
   `vc.yiche.com/vplay/<id>.html` 直连可抓,schema.org VideoObject 里有 mp4 直链。
 - **懂车帝**:全站要登录(和懂车帝图库同一份登录态)。车系视频页
-  `www.dongchedi.com/auto/series/<id>/video-<分类>` 带登录 cookie 直连可抓,按「新车 →
-  评测 → 导购」取。播放地址要页面里的签名接口现换,这里**不调那个接口**:用浏览器
+  `www.dongchedi.com/auto/series/<id>/video[-<分类>]` 带登录 cookie 直连可抓。换代车型
+  (腾势N8)新老款共用一个车系,「新车」分类里还是老款上市那批,所以全部 + 评测 + 新车 +
+  导购几页合起来、**按发布时间取最新的**,新款上市后自然排到前面。播放地址要页面里的签名接口现换,这里**不调那个接口**:用浏览器
   带登录态打开视频页,让页面自己取流,听它请求的媒体地址(`browser_fetch.capture_media`)。
   开一次浏览器十几秒,换到的直链在进程里缓存一会儿,同一条切多段不用反复开。
 
@@ -61,10 +62,12 @@ _YICHE_LINK_RE = re.compile(
 _LD_JSON_RE = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
 
 DCD_REFERER = "https://www.dongchedi.com/"
-DCD_LIST = "https://www.dongchedi.com/auto/series/{series}/video-{cat}"
-#: 车系视频分类:代号 → 标签。新车(上市 / 静态)最贴主体,其次评测、导购
-DCD_CATEGORIES: tuple[tuple[str, str], ...] = (("newcar", "新车"), ("evaluating", "评测"),
-                                               ("guide", "导购"))
+DCD_LIST = "https://www.dongchedi.com/auto/series/{series}/video{cat}"
+#: 车系视频页:后缀 → 标签。空后缀是全部视频(按时间倒序);几页合起来按发布时间排
+DCD_CATEGORIES: tuple[tuple[str, str], ...] = (("", "全部"), ("-evaluating", "评测"),
+                                               ("-newcar", "新车"), ("-guide", "导购"))
+#: 太短的多是带话题标签的随手拍,不要
+DCD_MIN_SECONDS = 40.0
 DCD_VIDEO = "https://www.dongchedi.com/video/{gid}"
 _DCD_VIDEO_RE = re.compile(r"^https?://www\.dongchedi\.com/video/(\d+)")
 #: 页面自己请求的媒体流(字节的视频 CDN)
@@ -335,13 +338,14 @@ def parse_dongchedi_list(body: str, series: str,
             title=html.unescape(str(item.get("title") or "")).strip(),
             uploader=f"懂车帝·{author}" if author else "懂车帝",
             duration=float(info.get("video_duration") or 0.0),
-            extra={"category": label}))
+            extra={"category": label, "published": int(item.get("publish_time") or 0)}))
     return out
 
 
 def dongchedi_videos(subject: str, *, limit: int = PER_SITE,
                      errors: list[str] | None = None) -> list[platform_video.PlatformHit]:
-    """懂车帝这台车的车系视频,按分类顺序(新车 → 评测 → 导购)取满 `limit` 条。没登录跳过。"""
+    """懂车帝这台车的车系视频:几页合起来,去重、去掉太短的,按发布时间取最新的 `limit` 条。
+    没登录跳过。"""
     import httpx
 
     cookies = official.dongchedi_cookies()
@@ -360,14 +364,11 @@ def dongchedi_videos(subject: str, *, limit: int = PER_SITE,
         if errors is not None:
             errors.append(f"懂车帝没找到「{subject}」的车系,懂车帝视频这次跳过")
         return []
-    out: list[platform_video.PlatformHit] = []
-    seen: set[str] = set()
+    pool: list[platform_video.PlatformHit] = []
     headers = {"User-Agent": webassets.BROWSER_UA, "Referer": DCD_REFERER}
     with httpx.Client(headers=headers, cookies=cookies, timeout=20,
                       follow_redirects=True) as client:
         for cat, label in DCD_CATEGORIES:
-            if len(out) >= limit:
-                break
             page = DCD_LIST.format(series=series, cat=cat)
             try:
                 body = client.get(page).text
@@ -375,14 +376,30 @@ def dongchedi_videos(subject: str, *, limit: int = PER_SITE,
                 if errors is not None:
                     errors.append(f"懂车帝视频列表({label})打不开:{str(exc)[:80]}")
                 continue
-            for hit in parse_dongchedi_list(body, series, label):
-                if hit.url in seen:
-                    continue
-                seen.add(hit.url)
-                out.append(hit)
-                if len(out) >= limit:
-                    break
-    return out
+            pool += parse_dongchedi_list(body, series, label)
+    return newest_first(pool, limit)
+
+
+def newest_first(hits: list[platform_video.PlatformHit],
+                 limit: int) -> list[platform_video.PlatformHit]:
+    """去重(同一条、同标题的重复投稿)、去掉太短的,按发布时间倒序取 `limit` 条。
+    同一条在几页里都有时,标签留它第一次出现的那页(全部页排最前,所以分类页的标签
+    只在全部页没收到它时才留下)。"""
+    seen_url: set[str] = set()
+    seen_title: set[str] = set()
+    kept: list[platform_video.PlatformHit] = []
+    for hit in hits:
+        title = official._norm(hit.title)
+        if hit.url in seen_url or (title and title in seen_title):
+            continue
+        seen_url.add(hit.url)
+        if title:
+            seen_title.add(title)
+        if hit.duration and hit.duration < DCD_MIN_SECONDS:
+            continue
+        kept.append(hit)
+    kept.sort(key=lambda h: int(h.extra.get("published") or 0), reverse=True)
+    return kept[:limit]
 
 
 def _dongchedi_playable(page_url: str) -> Playable:

@@ -235,3 +235,34 @@ def test_dongchedi_playable_no_stream_is_platform_error(monkeypatch):
     monkeypatch.setattr(cm.browser_fetch, "capture_media", lambda *a, **k: "")
     with pytest.raises(platform_video.PlatformError, match="取流"):
         cm.playable("https://www.dongchedi.com/video/1")
+
+
+def test_dongchedi_newest_first_prefers_new_model_over_old_category(monkeypatch):
+    """换代车型新老款共用一个车系:「新车」分类里是老款上市那批,要按发布时间取最新的。"""
+    def item(gid, title, ts, dur=120):
+        return {"unique_id_str": gid, "title": title, "has_video": True, "publish_time": ts,
+                "video_info": {"video_duration": dur}}
+
+    pages = {
+        "": [item("11", "全新腾势N8 交付", 1795000000), item("12", "腾势N8 内饰#腾势N8#", 1794990000, 27),
+             item("13", "全球性价比之车", 1794980000), item("14", "全球性价比之车", 1794970000)],
+        "-evaluating": [item("21", "全新腾势N8 深度评测", 1793000000, 450)],
+        "-newcar": [item("31", "腾势N8正式上市(2023)", 1691000000)],
+        "-guide": [item("11", "全新腾势N8 交付", 1795000000)],
+    }
+    monkeypatch.setattr(official, "dongchedi_cookies", lambda: {"sessionid": "s"})
+    monkeypatch.setattr(official, "find_dongchedi_series", lambda s: "8898")
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url):
+            suffix = url.rsplit("/video", 1)[1]
+            return type("R", (), {"text": _dcd_page("8898", pages[suffix])})()
+
+    import httpx
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    got = cm.dongchedi_videos("腾势N8", limit=3)
+    assert [h.url.rsplit("/", 1)[1] for h in got] == ["11", "13", "21"]
+    assert got[0].extra["category"] == "全部" and got[2].extra["category"] == "评测"
