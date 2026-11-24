@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -155,6 +156,32 @@ def _quality(preview: bool) -> tuple[str, list[str]]:
                      f"--x264-preset={os.getenv('EDIT_V2_X264_PRESET', 'slow')}"]
 
 
+STATS_FILE = "render_stats.json"
+
+
+def _record(work: Path, stage: str, **fields: Any) -> None:
+    """分段耗时(阶段 0 基线):`_edit/render_stats.json` 里每段一条,同名段后写的覆盖前面的。
+    只是测量,写失败不影响出片。"""
+    path = work / STATS_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        data = {}
+    data[stage] = {k: (round(v, 2) if isinstance(v, float) else v) for k, v in fields.items()}
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    log.info("edit-v2 %s:%s", stage, data[stage])
+
+
+def read_stats(work: Path) -> dict[str, Any]:
+    try:
+        return json.loads((work / STATS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def _drop_stale(work: Path, prefix: str, keep: Path) -> None:
     """同一档画质只留最新的一份(换一刀 / 重合成每次都是新哈希,旧的几百 MB 留着没用)。"""
     for f in work.glob(f"{prefix}_*.mp4"):
@@ -169,11 +196,14 @@ def render_video(tl: Timeline, work: Path, *, preview: bool = False) -> Path:
     if not ok:
         raise EditRenderError(why)
     prefix, quality = _quality(preview)
+    t0 = time.perf_counter()
     props = stage_media(tl, work / "public")
+    staged = time.perf_counter() - t0
     key = hashlib.sha1(json.dumps([EDIT_VERSION, source_digest(), props, quality], sort_keys=True,
                                   ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     out = work / f"{prefix}_{key}.mp4"
     if out.is_file() and out.stat().st_size > 0:
+        _record(work, prefix, stage_s=staged, remotion_s=0.0, cached=True)
         return out
     props_path = work / f"timeline_{key}.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
@@ -190,6 +220,7 @@ def render_video(tl: Timeline, work: Path, *, preview: bool = False) -> Path:
         f"--concurrency={os.getenv('EDIT_V2_CONCURRENCY', '4')}",
         "--timeout=90000", "--log=error", "--overwrite",
     ]
+    t1 = time.perf_counter()
     try:
         proc = subprocess.run(cmd, cwd=caption_layer.REMOTION_DIR, env=caption_layer._env(),
                               capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -200,9 +231,15 @@ def render_video(tl: Timeline, work: Path, *, preview: bool = False) -> Path:
     if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
         tmp.unlink(missing_ok=True)
         raise EditRenderError("Remotion 渲染失败:" + (proc.stderr or proc.stdout or "")[-500:])
+    spent = time.perf_counter() - t1
     os.replace(tmp, out)
     props_path.unlink(missing_ok=True)
     _drop_stale(work, prefix, out)
+    frames = round(tl.duration * tl.fps)
+    # remotion_s 含 CLI 每次重新打包(webpack)的时间;单独的打包耗时见 verify_remotion_smoke
+    _record(work, prefix, stage_s=staged, remotion_s=spent, cached=False, frames=frames,
+            fps_rendered=round(frames / spent, 2) if spent > 0 else None,
+            concurrency=os.getenv("EDIT_V2_CONCURRENCY", "4"))
     return out
 
 
@@ -229,16 +266,20 @@ def compose(project_id: str, tl: Timeline, *, narration_path: Path | None,
         warnings.append("没有剪辑字体(python scripts/fetch_fonts.py),字幕用了系统字体")
         degrade.note("edit_v2.font", "没有 EDIT_V2_FONT_FILE / data/fonts 字体,用系统字体",
                      project_id=project_id)
+    t0 = time.perf_counter()
     mix, err = render_mod._mix_audio(narration_path, bgm_path, tl.duration,
                                      project_dir / "_render" / "mix.wav", sfx_path=sfx_path,
                                      pad=True)
+    t_mix = time.perf_counter()
     if (narration_path or bgm_path) and not mix:
         raise EditRenderError(f"混音失败:{err}")
     video = render_video(tl, work)
+    t_video = time.perf_counter()
     output = project_dir / output_name
     tmp = project_dir / f"{Path(output_name).stem}.part{Path(output_name).suffix}"
     tmp.unlink(missing_ok=True)
     mux(video, mix, tmp, tl.duration)
+    t_mux = time.perf_counter()
     if not render_mod._decodes_clean(tmp):
         tmp.unlink(missing_ok=True)
         raise EditRenderError("成片解码有错误")
@@ -251,8 +292,12 @@ def compose(project_id: str, tl: Timeline, *, narration_path: Path | None,
     # 调色中间文件一条片上 G,成片出来就不需要了(再改刀会按需重做)
     grade.prune(work / "public")
     duration = timeline_mod.probe_safe(output, default=0.0)
+    t_checks = time.perf_counter()
     if mix:
         warnings.extend(final_qa.inspect(output))
+    _record(work, "compose", seconds=tl.duration, mix_s=t_mix - t0, video_s=t_video - t_mix,
+            mux_s=t_mux - t_video, checks_s=t_checks - t_mux,
+            qa_s=time.perf_counter() - t_checks, total_s=time.perf_counter() - t0)
     return render_mod.RenderResult(ok=True, output_path=output, duration=duration,
                                    warnings=warnings, log="edit-v2")
 

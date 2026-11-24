@@ -4,6 +4,10 @@
     python -I scripts/edit_v2_trial.py                   # 自动挑最近一条
     python -I scripts/edit_v2_trial.py p_xxxxxxxxxxxx    # 指定项目
     python -I scripts/edit_v2_trial.py --landscape       # 试横屏(自动挑 / --list 都换成横屏项目)
+    python -I scripts/edit_v2_trial.py p_xxx --snap docs/refactor-baseline/s0  # 另存固定时刻的帧
+
+报告里的 `stats` 是分段耗时(混音 / Remotion / 合流 / 校验,见 `_edit/render_stats.json`),
+换渲染方式前后各跑一次比较。
 
 不改项目状态、不覆盖原成片:新片写成项目目录下的 `output_v2_trial.mp4`,
 对比图写成 `_edit/compare.jpg`(上排旧成片、下排新成片,同一时刻各取一帧)。
@@ -74,12 +78,32 @@ def compare_sheet(old: Path, new: Path, dest: Path, seconds: float, *, portrait:
     return proc.returncode == 0 and dest.is_file()
 
 
+SNAP_TIMES = 6
+
+
+def snap(video: Path, dest: Path, pid: str, seconds: float) -> list[str]:
+    """固定 6 个时刻(按片长等分,跳过开头 0.5 秒和片尾 3 秒)各存一张原尺寸帧。"""
+    dest.mkdir(parents=True, exist_ok=True)
+    span = max(1.0, seconds - 3.5)
+    out = []
+    for k in range(SNAP_TIMES):
+        t = 0.5 + span * k / (SNAP_TIMES - 1)
+        f = dest / f"{pid}_{k}.jpg"
+        render_mod._run(["-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video),
+                         "-frames:v", "1", "-q:v", "2", str(f)], timeout=120)
+        if f.is_file():
+            out.append(str(f))
+    return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("project_id", nargs="?")
     ap.add_argument("--list", action="store_true", help="列出能试的项目")
     ap.add_argument("--landscape", action="store_true", help="试横屏项目")
     ap.add_argument("--look", choices=sorted(looks.LOOKS), help="用这个视觉包试(默认项目自己的)")
+    ap.add_argument("--snap", metavar="DIR",
+                    help="把新片固定 6 个时刻的帧存进这个目录(前后对比用)")
     ap.add_argument("--fresh", action="store_true",
                     help="重新取材(默认沿用上次试片的取材,只比包装)")
     args = ap.parse_args()
@@ -147,9 +171,12 @@ def main() -> int:
     saved = edit_project.load(pid, trial=True)
     sheet = project_dir / "_edit" / "compare.jpg"
     has_sheet = compare_sheet(old, new, sheet, result.duration, portrait=aspect.is_portrait(project))
+    from app.pipeline.edit import render as edit_render
+    snaps = snap(new, Path(args.snap), pid, result.duration) if args.snap else []
     report = {
         "project": pid, "ok": result.ok, "seconds": round(result.duration, 1),
-        "render_seconds": round(spent, 1), "clips": len(saved.get("clips") or []),
+        "render_seconds": round(spent, 1),
+        "stats": edit_render.read_stats(project_dir / "_edit"), "snaps": snaps, "clips": len(saved.get("clips") or []),
         "match": saved.get("match"), "warnings": result.warnings,
         "new": str(new), "old": str(old), "compare": str(sheet) if has_sheet else None,
     }
