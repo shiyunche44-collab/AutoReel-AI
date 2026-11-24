@@ -1,4 +1,4 @@
-"""概念动画:用 HyperFrames(HTML + GSAP → mp4)渲染 concept 版式的整屏动画。
+"""概念动画:HTML + GSAP 片段 → mp4,渲染 concept 版式的整屏动画。
 
 解说视频里最难拍的是"看不见的东西"—— 电池怎么排、激光雷达怎么扫、零百加速多快。
 官方素材里没有这些画面,只能反复铺几张差不多的官图。这里用程序化动画补上:
@@ -21,6 +21,12 @@
 渲染时 `compose_html` 把骨架和模版片段拼成完整 HTML 再交给 HyperFrames。
 **骨架文件里只能写 ASCII**:HyperFrames 按页面上出现过的字符裁内嵌字体子集,
 连注释里的中文也算,子集一变字形度量就变,文字会有亚像素位移。
+
+渲染引擎(`config.MOTION_ENGINE`):默认 Remotion —— `remotion/src/GsapScene.jsx` 把拼好的页面
+放进 iframe,逐帧 `totalTime(frame/fps)` 拨 GSAP 时间线、seek 实拍底,和整片走同一个合成器和
+浏览器;字体按 HyperFrames 编译时的做法内嵌(`remotion/scripts/scene.mjs` 调它的字体模块),
+画面和 HyperFrames 渲的逐像素平均差 < 0.1。Remotion 失败退回 HyperFrames CLI 并记降级
+`motion.hyperframes_fallback`。缓存键不含引擎:两条路径画面一致,老缓存照用。
 
 渲染不了(没装 node / HyperFrames / Chrome,或渲染报错)抛 `MotionError`,
 调用方退回数据卡,流水线照常出片。
@@ -475,6 +481,52 @@ def _run_cli(scene: SceneRef, work: Path, out: Path, seconds: float) -> subproce
     raise MotionError(f"概念动画 {scene_name(scene)} 没有可用的渲染方式")  # pragma: no cover
 
 
+def _remotion_ready() -> bool:
+    from . import caption_layer
+
+    return config.MOTION_ENGINE != "hyperframes" and caption_layer.available()[0]
+
+
+def _run_remotion(work: Path, seconds: float, size: tuple[int, int], *, out: Path | None = None,
+                  stills: list[tuple[int, Path]] | None = None) -> None:
+    """用 Remotion 的 Scene 合成渲 `work`(_prepare 好的目录):出整段 mp4 到 `out`,
+    或只出 `stills` 里这几帧 PNG。失败抛 MotionError(调用方决定退不退 HyperFrames)。"""
+    from . import caption_layer
+    from .edit import render as edit_render
+    from .render import FPS
+
+    job: dict[str, Any] = {
+        "work": str(work.resolve()), "hf_dist": str(_cli().parent.parent / "dist"),
+        "browser": caption_layer.browser(), "gl": edit_render.gl(),
+        "width": size[0], "height": size[1], "fps": FPS, "duration": round(seconds, 3)}
+    if stills is not None:
+        job["stills"] = [{"frame": f, "path": str(p.resolve())} for f, p in stills]
+        timeout = SNAPSHOT_TIMEOUT
+    else:
+        assert out is not None
+        job.update(out=str(out.resolve()), crf=18, concurrency=config.MOTION_WORKERS)
+        timeout = max(config.MOTION_TIMEOUT, int(120 + 10 * seconds))
+    job_file = work / "remotion_job.json"
+    job_file.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    try:
+        proc = subprocess.run([config.motion_node(), "scripts/scene.mjs", str(job_file.resolve())],
+                              cwd=caption_layer.REMOTION_DIR, env=caption_layer._env(),
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise MotionError(f"Remotion 没跑完:{exc}") from exc
+    made = [p for _, p in stills] if stills is not None else [out]
+    if proc.returncode != 0 or not all(p is not None and p.is_file() and p.stat().st_size
+                                       for p in made):
+        raise MotionError(f"Remotion 渲染失败:{(proc.stderr or proc.stdout or '')[-400:]}")
+
+
+def _fallback(scene: SceneRef, exc: MotionError) -> None:
+    from .. import degrade
+
+    degrade.note("motion.hyperframes_fallback", f"{scene_name(scene)}:{str(exc)[-300:]}")
+
+
 def _check(size: tuple[int, int]) -> None:
     ok, why = config.motion_status()
     if not ok:
@@ -546,6 +598,15 @@ def render(scene: SceneRef, data: dict[str, Any], seconds: float, size: tuple[in
     try:
         _prepare(work, scene, data, seconds, bg, photo, style, size, assets)
         out = work / "out.mp4"
+        if _remotion_ready():
+            try:
+                _run_remotion(work, seconds, size, out=out)
+                shutil.copyfile(out, cached)
+                shutil.copyfile(out, dest)
+                return dest
+            except MotionError as exc:
+                _fallback(scene, exc)
+                out.unlink(missing_ok=True)
         proc = _run_cli(scene, work, out, seconds)
         if proc.returncode != 0 or not out.is_file() or out.stat().st_size == 0:
             tail = (proc.stderr or proc.stdout or "")[-400:]
@@ -599,6 +660,15 @@ def snapshot(scene: SceneRef, data: dict[str, Any], seconds: float, at: list[flo
     work = cache_dir() / f"_snap_{key}_{tag}"
     try:
         _prepare(work, scene, data, seconds, bg, photo, style, size, assets)
+        if _remotion_ready():
+            from .render import FPS
+
+            try:
+                _run_remotion(work, seconds, size,
+                              stills=[(round(t * FPS), p) for t, p in zip(at, names)])
+                return names
+            except MotionError as exc:
+                _fallback(scene, exc)
         shots = work / "snaps"
         base = [config.motion_node() or "node", str(_cli()), "snapshot", str(work), "-o", str(shots),
                 "--at", ",".join(f"{t:g}" for t in at), "--no-end", "--describe", "false",

@@ -11,7 +11,8 @@
 基线在 motion/regress/baseline.json(存的是原始像素的哈希,不是 PNG 文件 —— PNG 的
 编码元数据可能变,像素不会)。
 
-只能在装了 HyperFrames + Chrome 的机器上跑,而且要有中文字体:HyperFrames 按页面上
+截图走 `motion.snapshot`,默认是 Remotion(`MOTION_ENGINE`);基线按当前引擎的像素算,
+换引擎要 --update。只能在装了 HyperFrames(字体模块)+ Chrome 的机器上跑,而且要有中文字体:按页面上
 出现的字符裁内嵌字体子集,字体集合不一样,同样的模版渲出来的像素也不一样。所以
 Windows 之外跑这个基线对不上,别把它塞进 CI。
 """

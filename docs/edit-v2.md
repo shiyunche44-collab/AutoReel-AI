@@ -103,7 +103,8 @@ COMPOSING 只走这条合成(`explainer._compose` → `edit.project.compose`)。
      (`focus` → `focus_to`,速度封顶 `PAN_RATE`,相邻刀方向交替);跨度超过 `BLUR_SPAN`
      (侧身全景,窗口只看得到一截)才整幅放中间、模糊铺底(`fit = "blur"`),并记
      `degrade.note("reframe.blur_fill")`。看图模型的车身框还没进素材标签,暂用边缘能量;
-   - 未做:概念动画 / 机构画面迁 Remotion(HyperFrames 模版多、回归基线在本机,单独排期);
+   - 概念动画 / 机构画面改由 Remotion 渲(Remotion 优化阶段 5):`remotion/src/GsapScene.jsx` + `scripts/scene.mjs`,
+     片段写法不变,仍先渲成 beat mp4 再进整片;直接在整片合成里实时画(过同一套调色)还没做;
      钩子 A/B(要等试点有了对题率和 2 秒跳出数据再设计)。
 4. **人工精修出口(可选)**:由 timeline.json 导出剪映草稿。
 5. (已完成,剪辑重构阶段 1)横竖屏都走 v2,旧合成路径删除。

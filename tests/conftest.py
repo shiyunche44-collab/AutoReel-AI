@@ -61,6 +61,8 @@ def _no_remotion(monkeypatch):
         return out
 
     monkeypatch.setattr(edit_render, "render_video", fake)
+    # 概念动画同理:单测只给 HyperFrames 的 `_run_cli` 打桩,别让它先去拉起 Remotion
+    monkeypatch.setattr(config, "MOTION_ENGINE", "hyperframes")
 
 
 @pytest.fixture(autouse=True)

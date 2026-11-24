@@ -263,6 +263,9 @@ MOTION_WORKERS = int(os.getenv("MOTION_WORKERS", "4"))
 MOTION_TIMEOUT = int(os.getenv("MOTION_TIMEOUT", "300"))
 #: 概念动画的浏览器 GPU:auto = 先试 GPU、卡死再退软件渲染;off = 直接软件渲染(锁屏跑批时用)
 MOTION_BROWSER_GPU = os.getenv("MOTION_BROWSER_GPU", "auto").strip().lower()
+#: 概念动画用什么渲:remotion = 和整片同一个合成器(Scene 合成逐帧拨 GSAP 时间线,
+#: 失败自动退回 HyperFrames 并记降级 `motion.hyperframes_fallback`);hyperframes = 只用老路径
+MOTION_ENGINE = os.getenv("MOTION_ENGINE", "remotion").strip().lower()
 
 #: 同时渲染几个项目(总管判断渲染名额是否占满时用)。
 #:

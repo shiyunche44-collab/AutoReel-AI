@@ -309,3 +309,36 @@ def test_project_fragment_failure_falls_back_to_card_and_notes(tmp_path, monkeyp
     _run_beat(_concept_spec(9), tmp_path, "p_beat")
     assert seen.get("card") is True
     assert notes and notes[0][0] == "concept.to_card" and "009.html" in notes[0][1]
+
+
+def test_render_prefers_remotion_and_skips_hyperframes(tmp_path, monkeypatch):
+    calls: list = []
+    _fake_render(monkeypatch, tmp_path, calls)
+    monkeypatch.setattr(motion, "_remotion_ready", lambda: True)
+    seen: list = []
+
+    def run_remotion(work, seconds, size, *, out=None, stills=None):
+        seen.append((size, (work / "index.html").is_file()))
+        out.write_bytes(b"remotion")
+
+    monkeypatch.setattr(motion, "_run_remotion", run_remotion)
+    out = motion.render("battery", {"title": "续航"}, 4.0, (1920, 1080), tmp_path / "a.mp4")
+    assert out.read_bytes() == b"remotion" and seen == [((1920, 1080), True)] and calls == []
+
+
+def test_render_falls_back_to_hyperframes_and_notes_it(tmp_path, monkeypatch):
+    from app import degrade
+
+    calls: list = []
+    _fake_render(monkeypatch, tmp_path, calls)
+    monkeypatch.setattr(motion, "_remotion_ready", lambda: True)
+    notes: list = []
+    monkeypatch.setattr(degrade, "note", lambda kind, detail="", **kw: notes.append((kind, detail)))
+
+    def broken(work, seconds, size, *, out=None, stills=None):
+        raise motion.MotionError("Remotion 渲染失败:boom")
+
+    monkeypatch.setattr(motion, "_run_remotion", broken)
+    out = motion.render("battery", {"title": "续航"}, 4.0, (1920, 1080), tmp_path / "a.mp4")
+    assert out.read_bytes() == b"mp4-1" and len(calls) == 1
+    assert notes and notes[0][0] == "motion.hyperframes_fallback" and "boom" in notes[0][1]
