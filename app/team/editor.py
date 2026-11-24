@@ -72,10 +72,12 @@ def cooled_subjects(category: str, now: float, days: int) -> set[str]:
     out: set[str] = set()
     for p in db.list_projects(limit=300):
         if p.get("category") == category and p.get("created_at", 0) >= since \
-                and p.get("state") != "CANCELLED":
+                and p.get("state") != "CANCELLED" and p.get("theme") != TIPS_THEME:
             out.add(_norm(p.get("subject")))
             out.update(_norm(s.get("name")) for s in db.project_subjects(p))
     for item in db.list_plan_items(category, statuses=HOLDING, limit=500):
+        if item.get("theme") == TIPS_THEME:  # 常识片的车只是举例,不占这台车的冷却期
+            continue
         out.add(_norm(item["subject"]))
         out.update(_norm(s) for s in item.get("subjects") or [])
     out.discard("")
@@ -449,6 +451,63 @@ def plan_mechanism(category: str, profile: CategoryProfile, empty: list[float], 
     return made, rest
 
 
+#: 用车冷知识片型的 id(选题种子在 vocab.tips_topics)
+TIPS_THEME = "tips"
+
+
+def plan_tips(category: str, profile: CategoryProfile, empty: list[float],
+              now: float) -> tuple[int, list[float]]:
+    """用车冷知识:配置的星期从种子里排一条 30–60 秒竖屏常识片。返回 (排了几条, 剩下的空档)。
+
+    冲粉主线(2026-11 改版):单车长片播放靠搜索、几乎不涨粉,常识短片冲推荐页和收藏。
+    车只是代表车,所以**不看车型冷却期**;题目按 (车, 角度) 去重,同一大类不连排超过
+    `MECHANISM_PART_RUN` 期。种子用完时空档还给常规选题。"""
+    days = config.TEAM_TIPS_WEEKDAYS
+    topics = profile.vocab.tips_topics
+    if not days or not topics or TIPS_THEME not in profile.themes:
+        return 0, empty
+    from ..pipeline import series
+
+    theme = profile.themes[TIPS_THEME]
+    part_of = {_topic_key(t["car"], t["angle"]): t["part"] for t in topics}
+    done = {_topic_key(p.get("subject"), p.get("angle")) for p in db.list_projects(limit=300)
+            if p.get("category") == category and p.get("theme") == theme.name
+            and p.get("state") != "CANCELLED"}
+    past = sorted((i for i in db.list_plan_items(category, statuses=HOLDING, limit=500)
+                   if i.get("theme") == theme.name), key=lambda i: i["slot_at"])
+    done |= {_topic_key(i["subject"], i.get("angle")) for i in past}
+    column = series.name_for(profile.vocab, theme.name) or theme.label
+    made, rest = 0, []
+    used_days: set[dt.date] = set()  # 一天最多一条
+    for slot in empty:
+        day = dt.datetime.fromtimestamp(slot)
+        topic = None
+        if day.weekday() in days and day.date() not in used_days:
+            recent = [part_of.get(_topic_key(i["subject"], i.get("angle")), "")
+                      for i in past if i["slot_at"] < slot]
+            topic = next_mechanism_topic(topics, set(), done, recent)
+        if topic is None:
+            rest.append(slot)
+            continue
+        used_days.add(day.date())
+        aspect, duration = choose_format(profile, theme.name, aspect=config.PORTRAIT,
+                                         duration=config.TEAM_TIPS_DURATION)
+        item = {
+            "id": new_id("pl_"), "category": category, "slot_at": slot,
+            "status": "approved" if config.TEAM_AUTO_APPROVE_TOPICS else "proposed",
+            "kind": "single", "subject": topic["car"], "subjects": [],
+            "angle": topic["angle"], "theme": theme.name, "aspect": aspect, "duration": duration,
+            "hook": "", "search_terms": "", "evidence": [],
+            "rationale": f"「{column}」:{topic['part']}类常识题",
+            "heat": 3,
+        }
+        db.create_plan_item(item)
+        past = sorted([*past, item], key=lambda i: i["slot_at"])
+        done.add(_topic_key(topic["car"], topic["angle"]))
+        made += 1
+    return made, rest
+
+
 def mechanism_wanted(now: float) -> set[str]:
     """观众在评论里点过的车(`engagement.audience_topics`);读不到就当没有,不挡排题。"""
     if not config.TEAM_MECHANISM_WEEKDAYS:
@@ -521,12 +580,15 @@ def run(category: str | None = None, *, llm: Any = None,
     planned = db.list_plan_items(category, since=now.timestamp(), limit=500)
     empty = open_slots(window, planned)
     # 细分连更的日子先排掉(不问 LLM),剩下的空档再走常规选题
+    # 用车冷知识是冲粉主线,最先占档
+    tips_made, empty = plan_tips(category, profile, empty, now.timestamp())
     seg_made, empty = plan_segment(category, profile, empty, now.timestamp())
     mech_made, empty = plan_mechanism(category, profile, empty, now.timestamp(),
                                       mechanism_wanted(now.timestamp()))
-    seg_note = ",".join(x for x in (f"细分连更排 {seg_made} 条" if seg_made else "",
+    seg_note = ",".join(x for x in (f"用车冷知识排 {tips_made} 条" if tips_made else "",
+                                    f"细分连更排 {seg_made} 条" if seg_made else "",
                                     f"原理拆解排 {mech_made} 条" if mech_made else "") if x)
-    seg_made += mech_made
+    seg_made += mech_made + tips_made
     if not empty:
         if seg_made:
             return seg_note + (f",自动批准 {auto_ok} 条选题" if auto_ok else "")

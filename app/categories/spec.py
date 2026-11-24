@@ -348,6 +348,9 @@ class Vocab:
     #: 原理拆解的选题种子,主编按顺序排(`team.editor.plan_mechanism`)。每条 {car 车型, part 部件大类
     #: (用来避免连着几期拆同一类东西), angle 这一期要回答的问题}。angle 里不写数字 —— 数字只能来自事实
     mechanism_topics: tuple[dict[str, str], ...] = ()
+    #: 用车冷知识的选题种子(`team.editor.plan_tips`),格式同 `mechanism_topics`:
+    #: car 是代表车(取画面和车的事实),part 是题目大类,angle 是这期的问题
+    tips_topics: tuple[dict[str, str], ...] = ()
 
     # ---- 前端 ----
     ui_subject_label: str = "产品"
@@ -444,7 +447,7 @@ def _build_vocab(raw: dict[str, Any]) -> Vocab:
         if key not in known:
             raise ProfileError(f"vocab 里的未知字段 {key!r}")
         default = getattr(Vocab(), key)
-        if key == "mechanism_topics":
+        if key in ("mechanism_topics", "tips_topics"):
             kwargs[key] = tuple({str(a): str(b).strip() for a, b in (x or {}).items()}
                                 for x in (value or ()))
         elif isinstance(default, tuple):

@@ -26,6 +26,7 @@ python -m app.cli ops accounts                        # 发布账号 id
 2. 写选题前先读 `python -m app.cli team playbook`，里面有已验证 / 应避免的打法、审核人的口味和观众搜索词。
 3. 角度要的是立场，不是话题；钩子 18 字以内。这些规则和 `topic` skill 一样。
 4. 排完以后，`plan list --status proposed` 列给用户，每条写清车型、角度、片型、时长、画幅、开工时间。
+5. 「柒哥用车冷知识」（theme=tips）按 `vocab.tips_topics` 种子轮转，每天一条，不走 LLM、不受同车冷却；同一类部件不连排。这一条是涨粉主线（目标：每千播放涨粉 ≥ 5，看 `team growth`），每天的 tips 和其他选题一起列，让用户一次批完，别让门禁积压断更。评论区观众留的用车问题，补进 `tips_topics`。
 
 ## 批与开工
 

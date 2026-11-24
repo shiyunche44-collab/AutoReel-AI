@@ -59,8 +59,11 @@ def chip(variant: Mapping[str, Any] | None) -> str:
     return f"{name}·第{ep}期" if ep > 0 else name
 
 
-def script_rule(variant: Mapping[str, Any] | None, host: str = "", outro: bool = True) -> str:
+def script_rule(variant: Mapping[str, Any] | None, host: str = "", outro: bool = True,
+                tips: bool = False) -> str:
     """脚本提示词里的栏目要求;没栏目 = 空串(提示词与以前逐字一样)。
+
+    `tips=True`(用车冷知识):不喊「报预算」,结尾是关注 + 下期预告 + 征集用车问题。
 
     `outro=False`:结尾写法自己问完就收(`variety.Ending.solo`),不接下期预告和关注口播。"""
     name, ep = of_variant(variant)
@@ -71,6 +74,10 @@ def script_rule(variant: Mapping[str, Any] | None, host: str = "", outro: bool =
     if not outro:
         return (f"   - 这是栏目「{name}」{nth}。结尾按上面的写法收,"
                 "不加下期预告,也不加关注口播。")
+    if tips:
+        return (f"   - 这是栏目「{name}」{nth}。最后一句:「关注{who},下期讲……」,"
+                "说出下期具体讲哪个用车问题,再请观众把自己遇到的用车问题留在评论区。"
+                "不提预算、不提买车(口播里不要写阿拉伯数字期号,免得缺事实引用)。")
     return (f"   - 这是栏目「{name}」{nth}。最后一句要给足【关注利益+互动钩子】:"
             f"提醒正在看同级车的观众点关注翻主页「{name}」合集,并在评论区报【预算+纠结哪两台】,"
             f"预告下期{who}在「{name}」按高赞问题拆解(口播里不要写阿拉伯数字期号,免得缺事实引用)。")

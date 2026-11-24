@@ -116,6 +116,8 @@ def build_description(ctx: ContentContext, rule: PlatformRule) -> str:
     **不放话题标签** —— 话题是平台自己的字段(B站 tag、YouTube tags),
     抖音/小红书由 adapter 拼到正文里,这里保持干净,免得出现两遍。
     """
+    if rule.desc_short:
+        return _short_description(ctx, rule)
     parts: list[str] = []
     hook = [s.strip() for s in ctx.segments[:_DESC_SEGMENTS] if s and s.strip()]
     if hook:
@@ -128,6 +130,22 @@ def build_description(ctx: ContentContext, rule: PlatformRule) -> str:
     if ctx.source_note:
         parts.append(ctx.source_note)
     body = "\n\n".join(p for p in parts if p).strip()
+    if len(body) > rule.desc_max:
+        body = clamp_title(body, rule.desc_max)
+    return body
+
+
+#: 短简介里的声明:完整免责声明留在成片结尾和长简介平台。
+SHORT_DISCLAIMER = "数据来自公开信息,仅供参考"
+
+
+def _short_description(ctx: ContentContext, rule: PlatformRule) -> str:
+    """一行:开场钩子 + 结论 + 短声明。不换行,不放素材说明。"""
+    hook = next((s.strip() for s in ctx.segments if s and s.strip()), "")
+    parts = [hook, ctx.thesis.strip() if ctx.thesis else ""]
+    if ctx.disclaimers:
+        parts.append(SHORT_DISCLAIMER)
+    body = " ".join(re.sub(r"\s+", " ", p).strip() for p in parts if p and p.strip())
     if len(body) > rule.desc_max:
         body = clamp_title(body, rule.desc_max)
     return body

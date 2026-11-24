@@ -243,12 +243,13 @@ def _validate(profile: CategoryProfile) -> None:
         if re.search(r"\d", spec.get("art", "")):
             raise ProfileError(f"品类 {profile.name} mech_parts.{part}: art 里不许写数字"
                                "(画面上的数字只能来自事实)")
-    for n, topic in enumerate(profile.vocab.mechanism_topics):
-        if not all(topic.get(k) for k in ("car", "part", "angle")):
-            raise ProfileError(f"品类 {profile.name} mechanism_topics[{n}]: car / part / angle 必填")
-        if re.search(r"\d", topic["angle"]):
-            raise ProfileError(f"品类 {profile.name} mechanism_topics[{n}]: angle 里不许写数字"
-                               "(数字只能来自事实)")
+    for field_name in ("mechanism_topics", "tips_topics"):
+        for n, topic in enumerate(getattr(profile.vocab, field_name)):
+            if not all(topic.get(k) for k in ("car", "part", "angle")):
+                raise ProfileError(f"品类 {profile.name} {field_name}[{n}]: car / part / angle 必填")
+            if re.search(r"\d", topic["angle"]):
+                raise ProfileError(f"品类 {profile.name} {field_name}[{n}]: angle 里不许写数字"
+                                   "(数字只能来自事实)")
 
     # 1. 老写法:手写 section_plan
     for duration, plan in profile.section_plan.items():
@@ -265,10 +266,14 @@ def _validate(profile: CategoryProfile) -> None:
             )
 
     # 2. 方向库
-    min_shots = _min_supported_shots(profile)
+    from .. import config as _cfg
     from ..pipeline import variety as _variety
 
     for tname, theme in profile.themes.items():
+        # 按片型自己能选的档位算最短:「用车冷知识」的 30 秒档不该挤爆别的片型
+        own = (*profile.theme_durations(theme, _cfg.LANDSCAPE),
+               *profile.theme_durations(theme, _cfg.PORTRAIT))
+        min_shots = profile.shots_for(min(own)) if own else _min_supported_shots(profile)
         bad = [o for o in theme.openings if o not in _variety.OPENINGS]
         bad += [e for e in theme.endings if e not in _variety.ENDINGS]
         bad += [v for _, kind, ids in theme.rule_when for v in ids

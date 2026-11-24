@@ -34,6 +34,9 @@ def _isolated_audio_cache(tmp_path, monkeypatch):
     # 原理拆解的排期日来自 .env;开着时主编会先占掉当天的档,别的排题测试就看星期几过不过
     monkeypatch.setattr(config, "TEAM_MECHANISM_WEEKDAYS", ())
     monkeypatch.setattr(config, "TEAM_MECHANISM_DURATION", 240)
+    # 用车冷知识默认工作日天天排;同理默认关,专门的测试(tests/test_tips.py)自己打开
+    monkeypatch.setattr(config, "TEAM_TIPS_WEEKDAYS", ())
+    monkeypatch.setattr(config, "TEAM_TIPS_DURATION", 45)
     monkeypatch.setattr(config, "TEAM_WEEK_PLAN",
                         ("model", "band", "model", "topic", "model", "band", "topic"))
 

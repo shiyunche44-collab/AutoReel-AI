@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from app import categories
+from app import categories, config
 from app.categories import ProfileError
 
 
@@ -81,9 +81,13 @@ def test_hook_never_absorbs_remainder(auto):
         hook = next(b for b in blocks if HOOK in b["section"])
         assert hook["remainder"] is False, f"方向 {name} 的开场未关闭补位"
 
-    shortest = min(auto.supported_durations())
     for name in single(auto):
-        plan = auto.plan_for(shortest, name)
+        # 每个片型自己的最短档(30 秒的冷知识不该拿 120 秒的横屏档来量)
+        own = (*auto.theme_durations(auto.themes[name], config.LANDSCAPE),
+               *auto.theme_durations(auto.themes[name], config.PORTRAIT))
+        shortest = min(own) if own else min(auto.supported_durations())
+        plan = auto.plan_for(shortest, name, portrait=shortest not in
+                             auto.theme_durations(auto.themes[name], config.LANDSCAPE))
         assert plan.count(plan[0]) == 1, (
             f"方向 {name} 在 {shortest} 秒下拿到了多个开场"
         )

@@ -34,6 +34,9 @@ class PlatformRule:
     tag_max: int
     #: 是否必须写简介
     desc_required: bool = False
+    #: 短简介:一行钩子 + 结论 + 一句短声明,不分段、不带素材说明。
+    #: 抖音简介框会把段落换行压成「 *」,一长串看着像机器稿(2026-11 后台实看)。
+    desc_short: bool = False
     #: 平台特定说明,UI 上提示用户
     note: str = ""
     #: 接入方式说明
@@ -44,7 +47,8 @@ class PlatformRule:
             "key": self.key, "label": self.label, "aspect": self.aspect,
             "title_max": self.title_max, "title_soft": self.title_soft,
             "desc_max": self.desc_max, "tag_max": self.tag_max,
-            "desc_required": self.desc_required, "note": self.note,
+            "desc_required": self.desc_required, "desc_short": self.desc_short,
+            "note": self.note,
             "auth_hint": self.auth_hint,
         }
 
@@ -59,7 +63,7 @@ PLATFORMS: dict[str, PlatformRule] = {
     ),
     "douyin": PlatformRule(
         key="douyin", label="抖音", aspect=PORTRAIT,
-        title_max=1000, title_soft=55, desc_max=1000, tag_max=5,
+        title_max=1000, title_soft=55, desc_max=1000, tag_max=5, desc_short=True,
         note="开放平台发布(需 video.create 能力),凭据不足时走创作者平台网页版。",
         auth_hint="填 client_key / client_secret 与授权得到的 access_token、open_id。",
     ),

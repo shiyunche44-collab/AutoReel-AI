@@ -43,8 +43,11 @@ GENERIC_REPLIES = (
     "说得对的地方记下了,下一期会把大家问得最多的点展开讲。",
 )
 
-#: 标题写法(`ThemeSpec.title_style`)。question = 原理拆解:车名开头 + 一个反常识的问题句
-TITLE_STYLES = ("", "question")
+#: 标题写法(`ThemeSpec.title_style`)。question = 原理拆解:车名开头 + 一个反常识的问题句;
+#: tips = 用车冷知识:不要求车名(锚定车只用来取画面),反常识的问题或结论
+TITLE_STYLES = ("", "question", "tips")
+#: 导购标题词:原理拆解和冷知识都不写
+_BUY_WORDS = ("该不该买", "值不值", "怎么选", "落地价", "买不买")
 _ASKS_RE = re.compile(r"凭什么|为什么|为何|怎么|靠什么|靠的是什么|图什么|吗|[?？]")
 
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
@@ -282,9 +285,13 @@ def check_title(text: str, allowed: set[str], terms: Iterable[str] = (),
     if style == "question":
         if not _ASKS_RE.search(text):
             problems.append("不是问题句")
-        buy = [w for w in ("该不该买", "值不值", "怎么选", "落地价", "买不买") if w in text]
+        buy = [w for w in _BUY_WORDS if w in text]
         if buy:
             problems.append("原理拆解不写导购标题:" + "、".join(buy))
+    elif style == "tips":
+        buy = [w for w in _BUY_WORDS if w in text]
+        if buy:
+            problems.append("冷知识不写导购标题:" + "、".join(buy))
     if name and known:
         stray = unknown_models(text, known)
         if stray:
@@ -363,6 +370,18 @@ def fallback_title(kind: str, subject: str, *, thesis: str = "", price: str = ""
     # 兜底用的数字(价格)自己就来自事实层,放进允许集合
     pool = set(allowed or ())
     pool |= figures_in(price)
+    if style == "tips":
+        # 选题角度本身就是观众的疑问(「冬天电车掉电这么多,是电池坏了吗」),直接当标题
+        ask = re.sub(r"\s+", "", angle or "").strip("。.??")  # noqa: B005 - 按字符集去句末标点
+        ask = ask + "?" if ask and _ASKS_RE.search(ask) else ask
+        if kind == KIND_STAKE:
+            cands = [ask, "这个用车常识,很多老司机都搞错了"]
+        elif kind == KIND_NUMBER:
+            cands = ["这件事,很多人做了好几年都是错的", ask]
+        else:
+            cands = ["新手开车,这个坑一定要知道", ask]
+        found = _first_valid([c for c in cands if c], pool, terms, avoid, style=style)
+        return found or "这个用车常识,你知道吗?"
     if style == "question":
         # 选题角度当标题:句中的逗号去掉(车名后面已经有一个),补上问号
         ask = re.sub(r"[\s,,]+", "", angle or "").strip("。.??")  # noqa: B005 - 按字符集去句末标点
@@ -394,9 +413,19 @@ def fallback_title(kind: str, subject: str, *, thesis: str = "", price: str = ""
     return subject[:TITLE_MAX_CHARS]
 
 
+#: 冷知识的置顶评论:不问买不买,征集下期题目(观众留的题就是下期的选题来源)
+TIPS_COMMENT_OPTIONS = ("冬天用车", "保养避坑")
+
+
 def fallback_comment(subject: str, options: Sequence[str] = (),
-                     terms: Iterable[str] = ()) -> PinnedComment:
-    """二选一置顶评论。没给选项就用「现在买 / 再等等」这对通用取舍。"""
+                     terms: Iterable[str] = (), style: str = "") -> PinnedComment:
+    """二选一置顶评论。没给选项就用「现在买 / 再等等」这对通用取舍;
+    冷知识(style = tips)问下期想听哪类。"""
+    if style == "tips":
+        opts = list(TIPS_COMMENT_OPTIONS)
+        text = f"下期想听{opts[0]}还是{opts[1]}?还有别的用车问题也留在评论区"
+        if not check_comment(text, opts, set(), terms):
+            return PinnedComment(text=text, options=opts)
     opts = [str(o).strip() for o in options if str(o).strip()]
     if len(opts) != 2 or opts[0] == opts[1] or not all(_option_ok(o) for o in opts):
         opts = ["现在买", "再等等"]
@@ -454,13 +483,13 @@ def build_titles(raw: Any, subject: str, *, allowed: set[str], terms: Iterable[s
 
 
 def build_comment(raw: Any, subject: str, *, allowed: set[str],
-                  terms: Iterable[str] = ()) -> tuple[PinnedComment, bool]:
+                  terms: Iterable[str] = (), style: str = "") -> tuple[PinnedComment, bool]:
     d = _as_dict(raw)
     text = str(d.get("text") or "").strip()
     options = [str(o).strip() for o in (d.get("options") or [])] if isinstance(d.get("options"), list) else []
     if text and not check_comment(text, options, allowed, terms):
         return PinnedComment(text=text, options=options), True
-    return fallback_comment(subject, (), terms), False
+    return fallback_comment(subject, (), terms, style=style), False
 
 
 def build_replies(raw: Any, *, allowed: set[str], terms: Iterable[str] = ()) -> list[str]:
@@ -493,7 +522,8 @@ def assemble(raw: Any, subject: str, *, allowed: set[str], terms: Iterable[str] 
                                  thesis=thesis, price=price, avoid=avoid, order=order,
                                  name=name, known=known, owners=owners, spoken=spoken,
                                  style=style, angle=angle)
-    comment, c_llm = build_comment(d.get("comment"), subject, allowed=allowed, terms=terms)
+    comment, c_llm = build_comment(d.get("comment"), subject, allowed=allowed, terms=terms,
+                                   style=style)
     replies = build_replies(d.get("replies"), allowed=allowed, terms=terms)
     return Packaging(titles=titles, comment=comment, replies=replies,
                      source="llm" if (t_llm or c_llm) else "fallback", made_at=now)
@@ -555,13 +585,37 @@ QUESTION_TITLES = """标题(titles):**正好 3 条,kind 各一种,写法不同,�
 - note:一句话说明这条的角度(20 字内)。"""
 
 
+#: 用车冷知识(title_style = tips)的标题规则,同样替换「标题(titles)」那一节
+TIPS_TITLES = """标题(titles):**正好 3 条,kind 各一种,写法不同,不是同义改写**。这条是「柒哥用车冷知识」系列,
+观众是在推荐页刷到的普通车主,不是来搜某台车的:标题要让任何开车的人都觉得「这说的是我」。
+- **不写车型名**(片里的车只是举例取画面),写观众自己会遇到的现象或误区。
+- stake:反常识结论或疑问。直接把误区戳破(「冬天电车掉电这么多,不是电池坏了」)。
+- number:带一个数字的结论。数字撑起反差,数字必须逐字来自事实而且片里说过。
+- person:点名一类人或一个场景(「新手冬天第一次开电车,先看这条」)。
+- 不写导购标题:不许出现「该不该买」「值不值」「怎么选」「落地价」;不报价格。
+- 每条 {title_max} 字以内,手机上一眼看完。
+- 问题的答案必须是这条片讲了的。
+- 不许用这些词:{forbidden}。也不许出现这些词:{avoid}。
+- note:一句话说明这条的角度(20 字内)。"""
+
+#: 冷知识的置顶评论规则:征集下期题目,替换「置顶评论(comment)」那一节
+TIPS_COMMENT = """置顶评论(comment):由账号自己发在评论区第一条,目的是拉互动、收集下期选题。
+- 二选一:options 是两个 {opt_max} 字以内的用车话题(比如「冬天用车」「保养避坑」),都要原样写进 text;
+  text 问观众下期想听哪个,并请他们留下自己的用车问题,{comment_max} 字以内。
+- 不问买不买、不报预算。"""
+
+
 def system_for(style: str = "") -> str:
-    """包装提示词模板。默认写法原样返回 SYSTEM;question 换掉标题那一节,其余不动。"""
-    if style != "question":
+    """包装提示词模板。默认写法原样返回 SYSTEM;question / tips 换掉标题那一节
+    (tips 还换掉置顶评论那一节),其余不动。"""
+    if style not in ("question", "tips"):
         return SYSTEM
     head, rest = SYSTEM.split("标题(titles):", 1)
     _, tail = rest.split("\n\n置顶评论", 1)
-    return head + QUESTION_TITLES + "\n\n置顶评论" + tail
+    if style == "question":
+        return head + QUESTION_TITLES + "\n\n置顶评论" + tail
+    _, after = tail.split("\n\n备用回复", 1)
+    return head + TIPS_TITLES + "\n\n" + TIPS_COMMENT + "\n\n备用回复" + after
 
 
 def _fact_value(fact: Any, key: str, default: Any = "") -> Any:
@@ -611,6 +665,7 @@ def build_inputs(project_id: str, profile: Any) -> dict[str, Any]:
         ending = ""
     terms = tuple(dict.fromkeys((*profile.forbidden_terms, *AD_ABSOLUTE_TERMS)))
     roundup = bool(db.project_subjects(project))
+    style = str(getattr(theme, "title_style", "") or "")
     fact_lines = []
     for f in facts:
         basis = str(_fact_value(f, "basis", "") or "")
@@ -618,14 +673,15 @@ def build_inputs(project_id: str, profile: Any) -> dict[str, Any]:
                           + (f"({basis})" if basis else ""))
     return {
         "subject": str(project.get("subject") or ""),
-        # 单车片标题必须带车型名;横评(subjects 非空)的 subject 是话题,不查
-        "name": "" if roundup else str(project.get("subject") or ""),
+        # 单车片标题必须带车型名;横评(subjects 非空)的 subject 是话题,不查;
+        # 冷知识的车只是取画面的锚,标题不写车名
+        "name": "" if roundup or style == "tips" else str(project.get("subject") or ""),
         "owners": figure_owners(script, [price]) if roundup else None,
         "spoken": allowed_figures((), texts, [price]),
         "thesis": str(project.get("thesis") or "").strip(),
         "price": price,
         "title": str(project.get("title") or ""),
-        "style": str(getattr(theme, "title_style", "") or ""),
+        "style": style,
         "angle": str(project.get("angle") or "").strip(),
         "ending": ending,
         "terms": terms,
@@ -644,7 +700,7 @@ def _user_prompt(inp: Mapping[str, Any]) -> str:
         head.append(f"主论点:{inp['thesis']}")
     if inp.get("angle"):
         head.append(f"本期要回答的问题:{inp['angle']}")
-    if inp["price"] and inp.get("style") != "question":
+    if inp["price"] and inp.get("style") not in ("question", "tips"):
         head.append(f"入门价:{inp['price']}")
     script = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(inp["script_texts"][:40]))
     return ("\n".join(head) + "\n\n事实(id | 内容):\n" + "\n".join(inp["fact_lines"][:60])

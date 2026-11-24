@@ -533,6 +533,12 @@ TEAM_MECHANISM_WEEKDAYS = tuple(
     int(t) for t in os.getenv("TEAM_MECHANISM_WEEKDAYS", "").split(",") if t.strip().isdigit())
 #: 原理拆解默认排多长(秒);落到片型允许的竖屏档位上
 TEAM_MECHANISM_DURATION = int(os.getenv("TEAM_MECHANISM_DURATION", "240"))
+#: 用车冷知识(冲粉主线):这些星期(0 = 周一)的空档先排 tips 片型(竖屏 30–60 秒),题目从品类
+#: vocab.tips_topics 的种子里按顺序取。默认周一到周五,周末留给新车搜索截流等常规选题。留空 = 不排。
+TEAM_TIPS_WEEKDAYS = tuple(
+    int(t) for t in os.getenv("TEAM_TIPS_WEEKDAYS", "0,1,2,3,4").split(",") if t.strip().isdigit())
+#: 用车冷知识默认排多长(秒);落到片型允许的竖屏档位上(30 / 45 / 60)
+TEAM_TIPS_DURATION = int(os.getenv("TEAM_TIPS_DURATION", "45"))
 #: 素材官:已批选题的车,确认本车视频少于这么多秒就提前建池(花视觉打标签的额度)
 TEAM_ASSET_PREBUILD = os.getenv("TEAM_ASSET_PREBUILD", "1") not in ("0", "false", "False")
 #: 合规审核官:成片里第三方视频占比到这个数提醒,到上限不让发

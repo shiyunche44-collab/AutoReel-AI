@@ -46,6 +46,20 @@ THEME_GOALS: dict[str, dict[str, Any]] = {
         ),
         "passed": "三项都达标:这条线跑通了,可以加到每周 5 条并继续扩部件动画",
     },
+    # 用车冷知识:30-60 秒,靠推荐页和「系列 + 下期预告」涨粉。2026-11 之前的单车片
+    # 每千播放约 1.4 个粉,这条线要到 5 个以上才算给了观众关注的理由
+    "tips": {
+        "min_works": 14,
+        "mature_hours": 72.0,
+        "metrics": (
+            ("bounce_2s", "2 秒跳出", "<", 0.30, "开头:第一句和第一个画面没把反常识结论亮出来"),
+            ("completion_5s", "5 秒完播", ">", 0.55, "开场:结论不够反常识,或者前 2 秒屏幕上没字"),
+            ("completion_rate", "完播率", ">", 0.25, "中段:原理讲长了,压到一个点、砍掉铺垫"),
+            ("followers_per_k", "每千播放涨粉", ">=", 5, "转化:看完不关注。改下期预告、合集和题库",
+             "mean"),
+        ),
+        "passed": "四项都达标:冷知识这条线跑通了,保持日更,题库按评论区征集的问题扩",
+    },
 }
 
 
@@ -123,6 +137,13 @@ def goals(works: list[dict[str, Any]], since: str | None = None,
             "metrics": metrics, "verdict": verdict}
 
 
+def _per_k(gained: Any, views: Any) -> float | None:
+    """每千次播放涨了几个粉;播放没读到或为 0 时 None(不计入目标)。"""
+    if gained is None or not views:
+        return None
+    return round(float(gained) * 1000 / float(views), 2)
+
+
 def _work(pub: dict[str, Any], now: float) -> dict[str, Any]:
     project = db.get_project(pub["project_id"]) if pub.get("project_id") else None
     snap = db.latest_snapshot(pub["id"]) or {}
@@ -152,6 +173,7 @@ def _work(pub: dict[str, Any], now: float) -> dict[str, Any]:
         "bounce_2s": snap.get("bounce_2s"),
         "completion_5s": _raw_metric(snap, "completion_rate_5s"),
         "followers_gained": snap.get("followers_gained"),
+        "followers_per_k": _per_k(snap.get("followers_gained"), snap.get("views")),
         "homepage_visits": _raw_metric(snap, "homepage_visit_count"),
     }
 

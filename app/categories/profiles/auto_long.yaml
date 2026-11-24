@@ -323,6 +323,46 @@ themes:
       - {section: 适合谁, weight: 1, drop: 1}
       - {section: 拆解结论, weight: 1, remainder: false}
 
+  # 用车冷知识(栏目「柒哥用车冷知识」):30–60 秒只讲一个反常识的用车点,冲推荐页和收藏。
+  # 2026-11 后台:单车长片播放靠搜索(64–91%)、几乎不涨粉;对标库里相对爆得最狠的是用车常识类。
+  # subject 是一台「代表车」(只用来取画面和车的事实),角度才是这期的题;标题不以车名开头。
+  tips:
+    label: 用车冷知识
+    intent: >
+      30 到 60 秒只讲选题角度里的那一个用车冷知识,讲给所有开车的人听,不是讲给要买这台车的人:
+      第一句直接给反常识的结论 → 用一个原理讲清为什么会这样 → 你该怎么做(一两个能照做的动作)→
+      预告下期讲什么。车只是举例,别讲配置、价格和值不值得买。
+    requires_angle: true
+    max_duration: 60
+    durations_portrait: [30, 45, 60]
+    cover_tone: teardown
+    title_style: tips
+    # 推荐向:话题挂常识类的,不挂「XX怎么选」「购车指南」
+    tags: [用车常识, 汽车冷知识, 新手开车, 养车]
+    sentence_keep_chars: 30
+    brief_rule: 全片只回答本期选题角度里的那一个问题。thesis 就是那句反常识的答案(20 字内)。arguments 最多两条,第一条讲为什么会这样(原理),第二条讲观众该怎么做。
+    required_scopes: [product]
+    fact_sources:
+      - dongchedi.lineup
+      - autohome.specs
+      - ifind.tech_news
+      - ifind.product_news
+    script_rules:
+      - 全片只回答选题角度里的那一个问题;这台车只是举例,不讲它的配置、价格、值不值得买。
+      - 开场第一句不超过 15 字,就是反常识的结论本身(如「冬天掉电,不是电池坏了」);不说"大家好""今天来聊聊",不先报车名。
+      - 「为什么」段引用原理清单(k_ 开头)或事实讲清机理,打一个生活里的比方;没有依据的机理不讲。
+      - 「怎么做」段给一到两个观众今天就能照做的动作,说清做了能换来什么。
+      - 数字只用事实里有的;没有就不说数字,只讲机理和做法,不许凭印象报数。
+      - 结尾一句:关注柒哥,下期讲一个具体的用车问题(说出题目,不报车型);不喊"评论区报预算"。
+      - 不许用"很猛""很良心""有诚意""闭眼入"这类空洞评价。
+    openings: [myth, question, number]
+    endings: [next_episode]
+    blocks:
+      - {section: 冷知识开场, weight: 1, remainder: false}
+      - {section: 冷知识为什么, weight: 3}
+      - {section: 冷知识怎么做, weight: 2}
+      - {section: 冷知识结尾, weight: 1, remainder: false}
+
   # 问答式:每章回答一个买家最常问的问题,章节名就是问题(脚本给 heading)。
   qa:
     label: 问答式
@@ -713,6 +753,31 @@ sections:
   拆解结论:
     beat: 一句有态度的结论,再预告下期接着拆
     chapter: 结论
+    angle: exterior_45
+    layouts: [highlight, broll]
+
+  # ---- 用车冷知识(tips):画面以大字和原理动画为主,实拍只当背景 ----
+  冷知识开场:
+    beat: 第一句 15 字内直接给反常识的结论,前 2 秒画面上就要有这句大字
+    chapter: 开头
+    angle: exterior_45
+    layouts: [hook, highlight]
+  冷知识为什么:
+    beat: 用一个原理和一个生活比方讲清为什么会这样
+    chapter: 为什么
+    argument: true
+    angle: detail
+    layouts: [mech, concept, highlight, stat]
+  冷知识怎么做:
+    beat: 观众今天就能照做的一两个动作,做了能换来什么
+    chapter: 怎么做
+    argument: true
+    angle: interior
+    layouts: [highlight, card, broll]
+    card: spec
+  冷知识结尾:
+    beat: 一句话收住,预告下期讲哪个用车问题
+    chapter: 下期
     angle: exterior_45
     layouts: [highlight, broll]
 
@@ -1203,6 +1268,7 @@ vocab:
     buyguide: 柒哥到底该不该买
     walkthrough: 柒哥一次讲透
     mechanism: 柒哥拆给你看
+    tips: 柒哥用车冷知识
   # 细分名单:片型的 segment 指到这里,主编排这个片型时按名单顺序轮着做
   segments:
     offroad: [坦克300, 坦克400, 坦克500, 坦克700, 方程豹豹5, 方程豹钛7, 北京BJ40, 北京BJ30,
@@ -1232,6 +1298,36 @@ vocab:
     - {car: 大众迈腾, part: 变速箱, angle: "两个离合器轮流干活,凭什么换挡这么快"}
     - {car: 理想L9, part: 悬架, angle: "车身能升能降,空气弹簧是怎么做到的"}
     - {car: 奔驰C级, part: 混动, angle: "轻混不能纯电开,那装它图什么"}
+  # 用车冷知识的选题种子:主编在 TEAM_TIPS_WEEKDAYS 的日子按顺序排(`team.editor.plan_tips`)。
+  # car 是代表车(只取画面和车的事实),part 是题目大类(同类不连排超过 2 期),angle 是这期的问题。
+  # angle 不写数字;题目讲给所有开车的人听,不是讲给要买这台车的人。
+  tips_topics:
+    - {car: 特斯拉Model Y, part: 电池, angle: "冬天电车掉电这么多,是电池坏了吗"}
+    - {car: 比亚迪秦L DM-i, part: 省油, angle: "插混车一直不充电,到底亏不亏"}
+    - {car: 小米SU7, part: 补能, angle: "快充充到后面越来越慢,不是充电桩的问题"}
+    - {car: 丰田卡罗拉, part: 驾驶, angle: "自动启停到底要不要关"}
+    - {car: 理想L6, part: 补能, angle: "增程车亏电开,为什么油耗反而变高"}
+    - {car: 比亚迪海鸥, part: 电池, angle: "电车天天充满,电池会不会老得更快"}
+    - {car: 大众迈腾, part: 驾驶, angle: "双离合堵车时为什么会顿,怎么开能少顿"}
+    - {car: 吉利星越L, part: 保养, angle: "涡轮车熄火前,要不要先怠速一会"}
+    - {car: 比亚迪海豹, part: 电池, angle: "电池铺在车底下,涉水到底怕不怕"}
+    - {car: 极氪001, part: 底盘, angle: "空气悬架长期停着,会不会趴窝"}
+    - {car: 小鹏G6, part: 补能, angle: "高压快充桩和普通快充桩,充你的车差在哪"}
+    - {car: 本田思域, part: 省油, angle: "夏天开空调,到底费不费油"}
+    - {car: 问界M7, part: 驾驶, angle: "增程车上高速,该用纯电还是增程模式"}
+    - {car: 丰田RAV4荣放, part: 底盘, angle: "下雪天两驱和四驱,差的到底是什么"}
+    - {car: 特斯拉Model 3, part: 冬季, angle: "冬天出门前先预热,到底省不省电"}
+    - {car: 比亚迪宋PLUS DM-i, part: 保养, angle: "插混车常年用电,机油还要按时换吗"}
+    - {car: 理想L9, part: 底盘, angle: "空气悬架上高速自动降低,图的是什么"}
+    - {car: 比亚迪元PLUS, part: 电池, angle: "磷酸铁锂电池,为什么建议隔段时间充满一次"}
+    - {car: 本田雅阁, part: 驾驶, angle: "混动车松油门滑行,为什么是在给电池充电"}
+    - {car: 小米YU7, part: 冬季, angle: "冬天开暖风,电车为什么比油车费得多"}
+    - {car: 丰田凯美瑞, part: 保养, angle: "混动车的刹车片,为什么特别耐用"}
+    - {car: 蔚来ES6, part: 补能, angle: "换电和快充,哪种对电池更友好"}
+    - {car: 奥迪A6L, part: 驾驶, angle: "涡轮车起步慢半拍,问题出在哪"}
+    - {car: 比亚迪汉, part: 底盘, angle: "减震的舒适模式和运动模式,差在哪"}
+    - {car: 零跑C10, part: 冬季, angle: "热泵空调,为什么冬天能让电车多跑一截"}
+    - {car: 深蓝S07, part: 省油, angle: "增程车用油发电,为什么不比直接烧油亏"}
   lenses:
     engineering: 工程取舍:这台车在哪些地方做了取舍,为了什么放弃了什么,数字里能看出哪个工程决定
     definition: 产品定义:它到底是给谁造的,配置和定价暴露了车企心里的目标用户,和宣传说的是否一致

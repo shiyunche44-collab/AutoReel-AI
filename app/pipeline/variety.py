@@ -185,7 +185,8 @@ def rule10(variant: Mapping[str, Any] | None, theme=None) -> str:
     from . import series
 
     o, e = opening(variant, theme), ending(variant, theme)
-    tail = series.script_rule(variant, host=_host_name(), outro=not e.solo)
+    tail = series.script_rule(variant, host=_host_name(), outro=not e.solo,
+                              tips=getattr(theme, "title_style", "") == "tips")
     return f"10. **{o.title},{e.title}**:\n{o.rule}\n{e.rule}" + (f"\n{tail}" if tail else "")
 
 
