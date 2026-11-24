@@ -312,6 +312,31 @@ def slot_aspect(slot: float) -> str | None:
     return config.LANDSCAPE if day.weekday() in days else None
 
 
+def focus_theme(profile: CategoryProfile) -> str:
+    """单栏目聚焦期的片型名(`TEAM_FOCUS_THEME`,须是这个品类有的单车片型);没开 / 不认识 = 空串。"""
+    name = config.TEAM_FOCUS_THEME
+    if not name or name not in profile.themes or profile.theme_spec(name).multi:
+        return ""
+    return name
+
+
+def focus_duration() -> int | None:
+    """聚焦期横竖屏统一的时长;没配 = None(照常按片型和手册挑)。"""
+    if config.TEAM_FOCUS_THEME and config.TEAM_FOCUS_DURATION > 0:
+        return config.TEAM_FOCUS_DURATION
+    return None
+
+
+def focus_hint(profile: CategoryProfile, theme: str) -> str:
+    """告诉 LLM 这批只出聚焦片型(替掉按星期轮换的类型配比)。"""
+    spec = profile.theme_spec(theme)
+    series = profile.vocab.series.get(theme, "")
+    where = f",栏目「{series}」" if series else ""
+    return (f"【单栏目聚焦期】这批选题全部用 theme={theme}({spec.label}{where}),不出别的方向。"
+            "subject 只从榜单靠前的热门车、观众评论里点名问的车里选,一条一台车;"
+            "angle 写成观众会搜的问法:这台车到底该不该买、买哪个版本、和谁怎么选。")
+
+
 def segment_theme(profile: CategoryProfile) -> Any | None:
     """品类里带细分名单的片型(「一次讲透」);没有 = None。"""
     return next((t for t in profile.themes.values()
@@ -579,12 +604,15 @@ def run(category: str | None = None, *, llm: Any = None,
     window = slot_times(now, config.TEAM_PLAN_DAYS, config.TEAM_DAILY_SLOTS, config.TEAM_SLOT_TIMES)
     planned = db.list_plan_items(category, since=now.timestamp(), limit=500)
     empty = open_slots(window, planned)
-    # 细分连更的日子先排掉(不问 LLM),剩下的空档再走常规选题
-    # 用车冷知识是冲粉主线,最先占档
-    tips_made, empty = plan_tips(category, profile, empty, now.timestamp())
-    seg_made, empty = plan_segment(category, profile, empty, now.timestamp())
-    mech_made, empty = plan_mechanism(category, profile, empty, now.timestamp(),
-                                      mechanism_wanted(now.timestamp()))
+    focus = focus_theme(profile)
+    tips_made = seg_made = mech_made = 0
+    if not focus:
+        # 细分连更的日子先排掉(不问 LLM),剩下的空档再走常规选题
+        # 用车冷知识是冲粉主线,最先占档;单栏目聚焦期这几条车道全停
+        tips_made, empty = plan_tips(category, profile, empty, now.timestamp())
+        seg_made, empty = plan_segment(category, profile, empty, now.timestamp())
+        mech_made, empty = plan_mechanism(category, profile, empty, now.timestamp(),
+                                          mechanism_wanted(now.timestamp()))
     seg_note = ",".join(x for x in (f"用车冷知识排 {tips_made} 条" if tips_made else "",
                                     f"细分连更排 {seg_made} 条" if seg_made else "",
                                     f"原理拆解排 {mech_made} 条" if mech_made else "") if x)
@@ -616,10 +644,16 @@ def run(category: str | None = None, *, llm: Any = None,
                                      search_terms.prompt_text(now.timestamp()),
                                      events.prompt_text(category, now.date()),
                                      benchmark.prompt_text(now.timestamp()),
-                                     rotation_hint(empty), gate_hint(top)) if t)
+                                     focus_hint(profile, focus) if focus else rotation_hint(empty),
+                                     gate_hint(top)) if t)
     ideas = topics.suggest(items, profile=profile, llm=llm,
                            n=max(8, min(12, len(empty) * 2 + 4)),
                            playbook=hints)
+    if focus:
+        given = len(ideas)
+        ideas = [i for i in ideas if i.theme == focus and not i.subjects]
+        if not ideas:
+            raise Skip(f"聚焦期只出「{focus}」,LLM 给的 {given} 个选题都不是")
     rising_cars = {_norm(m["car"]) for m in scout.rising(category, limit=20)}
     event_cars = events.lead_cars(category, now.date())
     bench_cars = benchmark.hot_cars(now.timestamp())
@@ -647,6 +681,7 @@ def run(category: str | None = None, *, llm: Any = None,
     kind_of = {id(i): idea_kind(i, profile, hot_keys) for i in deduped}
     for slot, idea in assign_slots(empty, deduped, kind_of):
         aspect, duration = choose_format(profile, idea.theme, aspect=slot_aspect(slot),
+                                         duration=focus_duration() if focus else None,
                                          weights=weights.get("duration"),
                                          seed=f"{slot}:{idea.subject}")
         names = _names(idea)

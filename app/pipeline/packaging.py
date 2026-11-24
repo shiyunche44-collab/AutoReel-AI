@@ -44,10 +44,13 @@ GENERIC_REPLIES = (
 )
 
 #: 标题写法(`ThemeSpec.title_style`)。question = 原理拆解:车名开头 + 一个反常识的问题句;
-#: tips = 用车冷知识:不要求车名(锚定车只用来取画面),反常识的问题或结论
-TITLE_STYLES = ("", "question", "tips")
+#: tips = 用车冷知识:不要求车名(锚定车只用来取画面),反常识的问题或结论;
+#: buy = 「到底该不该买」栏目:默认写法之上,每条都要带一个买不买的问法,栏目一眼认得出
+TITLE_STYLES = ("", "question", "tips", "buy")
 #: 导购标题词:原理拆解和冷知识都不写
 _BUY_WORDS = ("该不该买", "值不值", "怎么选", "落地价", "买不买")
+#: buy 写法每条标题至少带一个的问法(「落地价」只是搜索词,不算表态)
+_BUY_ASKS = ("该不该买", "值不值", "买不买", "值得买", "怎么选")
 _ASKS_RE = re.compile(r"凭什么|为什么|为何|怎么|靠什么|靠的是什么|图什么|吗|[?？]")
 
 _YEAR_RE = re.compile(r"(?:19|20)\d{2}")
@@ -292,6 +295,8 @@ def check_title(text: str, allowed: set[str], terms: Iterable[str] = (),
         buy = [w for w in _BUY_WORDS if w in text]
         if buy:
             problems.append("冷知识不写导购标题:" + "、".join(buy))
+    elif style == "buy" and not any(w in text for w in _BUY_ASKS):
+        problems.append("「到底该不该买」栏目的标题要带:" + "、".join(_BUY_ASKS[:3]) + " 之一")
     if name and known:
         stray = unknown_models(text, known)
         if stray:
@@ -407,7 +412,13 @@ def fallback_title(kind: str, subject: str, *, thesis: str = "", price: str = ""
                  if price else []) + [f"{subject}这几个数字要看懂", f"{subject}的关键数字"]
     else:
         cands = [f"{subject},想买先看你是哪类人", f"{subject}适合谁?", "这台车适合谁?"]
-    found = _first_valid(cands, pool, terms, avoid, name=name)
+    if style == "buy":
+        # 栏目标题:先试带买不买问法的,默认模板里不带问法的会被 check_title 筛掉
+        extra = ([f"{subject}{price},值不值?"] if kind == KIND_NUMBER and price
+                 else [f"{subject}该不该买?先看你是哪类人"] if kind not in (KIND_STAKE, KIND_NUMBER)
+                 else [])
+        cands = extra + cands + [f"{subject},到底该不该买?"]
+    found = _first_valid(cands, pool, terms, avoid, name=name, style=style)
     if found:
         return found
     return subject[:TITLE_MAX_CHARS]
@@ -605,9 +616,19 @@ TIPS_COMMENT = """置顶评论(comment):由账号自己发在评论区第一条,
 - 不问买不买、不报预算。"""
 
 
+#: 「到底该不该买」栏目(title_style = buy):默认标题规则之上加的一条
+BUY_TITLE_RULE = (
+    "- 这是「柒哥到底该不该买」栏目:三条都要带「该不该买」「值不值」「买不买」「怎么选」之一,"
+    "让人一眼认出是同一个栏目;\n"
+    "  stake 那条写成「车名,到底该不该买?」再接半句立场(「多花 3 万买的是快充」)。")
+_TITLE_LEN_LINE = "- 每条 {title_max} 字以内,手机上一眼看完;可以用逗号或冒号分成两半。"
+
+
 def system_for(style: str = "") -> str:
     """包装提示词模板。默认写法原样返回 SYSTEM;question / tips 换掉标题那一节
-    (tips 还换掉置顶评论那一节),其余不动。"""
+    (tips 还换掉置顶评论那一节);buy 在默认标题规则里加一条,其余不动。"""
+    if style == "buy":
+        return SYSTEM.replace(_TITLE_LEN_LINE, BUY_TITLE_RULE + "\n" + _TITLE_LEN_LINE, 1)
     if style not in ("question", "tips"):
         return SYSTEM
     head, rest = SYSTEM.split("标题(titles):", 1)

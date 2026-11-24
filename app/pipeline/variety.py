@@ -20,6 +20,8 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .. import config
+
 #: 没声明 openings / endings 的片型用这一对:就是变体出现之前写死在提示词里的那套
 DEFAULT_OPENING = "conflict"
 DEFAULT_ENDING = "action"
@@ -251,6 +253,16 @@ def _planned(dimension: str, allowed: tuple[str, ...]) -> str | None:
     return str(value) if value in allowed else None
 
 
+def focus_opening(theme: Any, allowed: tuple[str, ...]) -> str | None:
+    """单栏目聚焦期固定的开头(`TEAM_FOCUS_OPENING`):只对聚焦的那个片型生效;
+    没开 / 不是聚焦片型 / 不在这个片型允许的集合里 → None(照常挑)。"""
+    focus = config.TEAM_FOCUS_THEME
+    if not focus or getattr(theme, "name", None) != focus:
+        return None
+    value = config.TEAM_FOCUS_OPENING
+    return value if value in allowed else None
+
+
 def _ask(fn: Callable[..., Any], dimension: str) -> Any:
     """问计划「这个维度这条片要不要固定」;老式的无参 `plan()` 也认。"""
     try:
@@ -286,8 +298,9 @@ def pick(theme, project_id: str, recent: Iterable[Mapping[str, Any]] = (),
         raise ValueError(f"这个片型的开头可选:{'、'.join(OPENINGS[o].label for o in openings)}")
     if ending and ending not in endings:
         raise ValueError(f"这个片型的结尾可选:{'、'.join(ENDINGS[e].label for e in endings)}")
-    chosen_opening = opening or _planned("opening", openings) or _choose(
-        rng, openings, (v.get("opening") for v in recent), _weights("opening"))
+    chosen_opening = opening or focus_opening(theme, openings) or _planned(
+        "opening", openings) or _choose(rng, openings, (v.get("opening") for v in recent),
+                                        _weights("opening"))
     chosen_ending = ending or _planned("ending", endings) or _choose(
         rng, endings, (v.get("ending") for v in recent), _weights("ending"))
     out = {

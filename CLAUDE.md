@@ -23,7 +23,8 @@ python run.py --port 8849       # 开发服务(.claude/launch.json 里有 dev / 
 - Web 是只读看板:新路由只加 GET(账号管理和扫码登录是例外,凭据不过对话)。写操作在 `python -m app.cli ops ...`(项目运维)和 `python -m app.cli team ...`(团队),页面按钮只复制命令。
 - 状态的属性(自动 / 门禁 / 终态、下一步)只在 `app/state.py` 的 `SPECS` 声明,别处的集合由它推导。新增自动态或门禁态还要在 `orchestrator.STAGES` 登记处理器;声明不自洽模块加载就失败,漏登记 `tests/test_state_specs.py` 会挂。
 - 项目写锁(`pipeline/locks.py`)是两层:进程内锁 + 库里的项目租约(`project_leases`,TTL 120 秒,后台续租),所以两个会话的 `step`、会话和 worker 的后台任务互斥,撞上的一方退出码 2。进程被强杀后该项目最多 2 分钟内推进不了(等租约过期)。
-- 桌面端定时任务(`~/.claude/scheduled-tasks/`)调 team skills;它们只能用 `team` / `ops` 命令写,别让定时任务 curl Web 写接口(已经没有了)。
+- 桌面端定时任务(`~/.claude/scheduled-tasks/`)调 team skills;它们只能用 `team` / `ops` 命令写,别让定时任务 curl Web 写接口(已经没有了)。提示词副本在 `docs/scheduled-tasks/`,改了要两边同步。
+- 单栏目聚焦开关 `TEAM_FOCUS_THEME`(配 `TEAM_FOCUS_OPENING` / `TEAM_FOCUS_DURATION`):填了片型名,主编和快反就只出这个片型,冷知识 / 细分连更 / 原理拆解车道停排,画幅仍按 `TEAM_LANDSCAPE_WEEKDAYS` 交替。留空就是老行为,测试默认关(conftest)。都只在 CLI 里读,改 `.env` 不用重启 worker。
 
 ## 服务器与 worker(最容易出事)
 

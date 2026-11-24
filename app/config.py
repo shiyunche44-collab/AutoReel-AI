@@ -542,6 +542,13 @@ TEAM_TIPS_WEEKDAYS = tuple(
     int(t) for t in os.getenv("TEAM_TIPS_WEEKDAYS", "0,1,2,3,4").split(",") if t.strip().isdigit())
 #: 用车冷知识默认排多长(秒);落到片型允许的竖屏档位上(30 / 45 / 60)
 TEAM_TIPS_DURATION = int(os.getenv("TEAM_TIPS_DURATION", "45"))
+#: 单栏目聚焦期:填片型名(如 buyguide)后,主编和快反只出这一个片型的选题,细分连更 / 原理拆解 /
+#: 冷知识这几条车道全停;画幅仍按 TEAM_LANDSCAPE_WEEKDAYS 交替。留空 = 不聚焦(老行为)。
+TEAM_FOCUS_THEME = os.getenv("TEAM_FOCUS_THEME", "").strip()
+#: 聚焦期固定的开头写法(variety.OPENINGS 的 id,只对聚焦片型生效,须在片型允许的集合里;否则照常挑)
+TEAM_FOCUS_OPENING = os.getenv("TEAM_FOCUS_OPENING", "").strip()
+#: 聚焦期横竖屏统一的时长(秒),让画幅成为唯一变量;0 = 照常按片型和手册挑
+TEAM_FOCUS_DURATION = int(os.getenv("TEAM_FOCUS_DURATION", "0") or 0)
 #: 素材官:已批选题的车,确认本车视频少于这么多秒就提前建池(花视觉打标签的额度)
 TEAM_ASSET_PREBUILD = os.getenv("TEAM_ASSET_PREBUILD", "1") not in ("0", "false", "False")
 #: 合规审核官:成片里第三方视频占比到这个数提醒,到上限不让发

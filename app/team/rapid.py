@@ -148,15 +148,29 @@ def make(category: str, trig: dict[str, Any], *, llm: Any, now: dt.datetime) -> 
     if not rows:
         rows = [{"source": "rank", "kind": "model", "title": trig["why"], "car": trig["car"],
                  "metric": "", "url": "", "date": now.date().isoformat()}]
-    hint = (f"这是快反选题:「{trig['car']}」{trig['why']}。只围绕这台车出选题,"
-            f"做竖版 {DURATION} 秒以内的短稿:角度紧扣刚发生的事,开头三秒就说新闻点;"
-            "优先选问答(qa)、选购(buyguide)或槽点争议(debate)方向,"
-            "讲清这波变化对买家意味着该不该买、选哪版,少用单点深挖(deepdive)。")
+    focus = editor.focus_theme(profile)
+    slot = slot_for(now)
+    if focus:
+        # 单栏目聚焦期:快反也只出聚焦片型,画幅跟主编一样按星期交替,时长统一
+        hint = (f"这是快反选题:「{trig['car']}」{trig['why']}。只围绕这台车出选题,"
+                "角度紧扣刚发生的事,开头三秒就说新闻点,讲清这波变化对买家意味着该不该买、选哪版。\n"
+                + editor.focus_hint(profile, focus))
+    else:
+        hint = (f"这是快反选题:「{trig['car']}」{trig['why']}。只围绕这台车出选题,"
+                f"做竖版 {DURATION} 秒以内的短稿:角度紧扣刚发生的事,开头三秒就说新闻点;"
+                "优先选问答(qa)、选购(buyguide)或槽点争议(debate)方向,"
+                "讲清这波变化对买家意味着该不该买、选哪版,少用单点深挖(deepdive)。")
     ideas = topics.suggest(rows, profile=profile, llm=llm, n=3, playbook=hint)
+    if focus:
+        ideas = [i for i in ideas if i.theme == focus]
     idea = pick_idea(ideas, trig["car"], profile)
     if idea is None:
         return ""
-    aspect, duration = editor.choose_format(profile, idea.theme, config.PORTRAIT, DURATION)
+    if focus:
+        aspect, duration = editor.choose_format(profile, idea.theme, editor.slot_aspect(slot),
+                                                editor.focus_duration() or DURATION)
+    else:
+        aspect, duration = editor.choose_format(profile, idea.theme, config.PORTRAIT, DURATION)
     secs = video_seconds(idea.subject)
     rationale = f"快反:{trig['why']}"
     note = ""
@@ -168,7 +182,7 @@ def make(category: str, trig: dict[str, Any], *, llm: Any, now: dt.datetime) -> 
     item_id = new_id("pl_")
     evidence = [trig["why"], *idea.evidence, *benchmark.evidence_for(idea.subject, now.timestamp())]
     db.create_plan_item({
-        "id": item_id, "category": category, "slot_at": slot_for(now), "kind": "rapid",
+        "id": item_id, "category": category, "slot_at": slot, "kind": "rapid",
         "status": status,
         "subject": idea.subject, "subjects": [], "angle": idea.angle, "theme": idea.theme,
         "aspect": aspect, "duration": duration, "hook": idea.hook, "search_terms": idea.search_terms,

@@ -91,6 +91,8 @@ themes:
       智能配置 → 版本怎么选 → 和对手比 → 结论(适合谁、不适合谁)。
       每段给出明确判断,参数只是论据。
     required_scopes: [product]
+    # 栏目标题:三条都带「该不该买 / 值不值 / 买不买 / 怎么选」,固定 stake 那条排第一(packaging.system_for)
+    title_style: buy
     fact_sources:
       # 在售版本清单(年款、版本名、指导价、驱动形式):版本选择段的底子,也防止推荐停售版本
       - dongchedi.lineup
@@ -111,6 +113,8 @@ themes:
           开场要是立场不是选题:「别急着订车,先搞清楚买哪版」是选题;
           「多花 3 万买的不是续航,是快充」是立场 —— 有取舍,有人会反对。
       - 结论段必须说清楚适合哪类人、不适合哪类人。
+      - 结论段先用第一人称亮明自己的选择(「换我买,我选 XX 版」「我劝你再等等」),理由落在本片讲过的事实上,
+        再说适合 / 不适合谁;不许只罗列不表态,也不许说自己开过、试驾过。
       - {opening: [conflict, myth, number], rule: '开场第一句不超过 18 字,直接抛冲突或结论;不说"大家好""今天来聊聊""欢迎"之类的开场白。'}
       - {opening: conflict, rule: '开头三段分开写:先抛冲突,立刻兑现刚才抛出的那个数字,再用一句话亮出"每个数字都能查到出处"。'}
       - {ending: action, rule: '结尾要给行动:最后一句要么提问(你在纠结哪款?评论区说),要么预告下期做什么。'}
@@ -127,8 +131,9 @@ themes:
       - 用车成本段讲落地价之后还要花的钱:电费、保险、保养、保值率。
         有事实就写数字并说明口径;算不出年成本就只讲定性,不许编。
     # 开头 / 结尾写法(pipeline/variety.py),第一个是老项目的默认;建项目时避开最近几条用过的
-    # 移除慢热的 rundown(20秒目录速报),竖屏优先冲突/提问/破除误区/硬数字
-    openings: [conflict, question, myth, number]
+    # rundown(卖点速报)11-19 曾因"慢热"移除;之后的数据里只有 RAV4、奔腾小马两条拿到推荐流量,都是 rundown,
+    # 而且 2s 跳出最低,11-25 起加回,单栏目聚焦期由 TEAM_FOCUS_OPENING 固定用它
+    openings: [conflict, question, myth, number, rundown]
     endings: [action, pick_side, next_episode, verdict, decision_card]
     # 竖屏短时长(60s ≈ 8 拍)放不下全部块时按 drop 整档精简(1 先砍,0 = 必留);横屏档位块数放得下,不受影响
     # only_opening:只有冲突三段式开头才有「兑现承诺」「亮出出处」;

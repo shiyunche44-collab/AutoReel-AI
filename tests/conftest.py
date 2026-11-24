@@ -37,6 +37,11 @@ def _isolated_audio_cache(tmp_path, monkeypatch):
     # 用车冷知识默认工作日天天排;同理默认关,专门的测试(tests/test_tips.py)自己打开
     monkeypatch.setattr(config, "TEAM_TIPS_WEEKDAYS", ())
     monkeypatch.setattr(config, "TEAM_TIPS_DURATION", 45)
+    # 单栏目聚焦和横竖屏对照都来自本机 .env;默认关,专门的测试(tests/test_team_focus.py)自己打开
+    monkeypatch.setattr(config, "TEAM_FOCUS_THEME", "")
+    monkeypatch.setattr(config, "TEAM_FOCUS_OPENING", "")
+    monkeypatch.setattr(config, "TEAM_FOCUS_DURATION", 0)
+    monkeypatch.setattr(config, "TEAM_LANDSCAPE_WEEKDAYS", ())
     monkeypatch.setattr(config, "TEAM_WEEK_PLAN",
                         ("model", "band", "model", "topic", "model", "band", "topic"))
 
