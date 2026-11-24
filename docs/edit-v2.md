@@ -176,6 +176,9 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏
 - 限流(`space_headlines`):大字和前后的大字、钩子、大数字至少隔 `HEADLINE_GAP`(6 秒),
   压在图表上的不要,章节卡没走就等它走;章节第一拍就是大数字 / 图表时不出章节卡(两层会叠在一起)。
 - 运镜只有缓动的 `drift`(≤3%)和 `push_slow`;转场默认硬切,换章 whip(剪辑重构阶段 3 删了首刀白闪和进出动画的 zoom)。
+  Remotion 优化阶段 7 用 `@remotion/transitions` 比过 slide / wipe / fade(理想 L6 两处换章,四宫格慢放):
+  whip 换章感最强;slide 干净但要前后两刀重叠约 0.3 秒(得改 `edl` 排时间线);wipe 像 PPT;fade 太软。
+  结论保留自写 whip,不引入 `@remotion/transitions`。
 
 **组件**(`remotion/src/edit/`,`Edit.jsx` 只做编排):
 
