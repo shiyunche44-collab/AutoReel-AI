@@ -3,7 +3,9 @@
 // 横屏底部 ~20% 留给字幕。进场是快速推镜 + 模糊收拢。
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
-import { FONT, clamp01, countUp, ease, fitSize, inOut, popIn, splitNumber, textEm } from "./theme.js";
+import {
+  DUR, FONT, SPRING, after, clamp01, countUp, fadeLate, fitSize, inOut, popIn, splitNumber, textEm,
+} from "./theme.js";
 
 const grain = (alpha, tone) => {
   const svg = "<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220'>"
@@ -56,15 +58,15 @@ export const Chart = ({ o, fps, band, theme }) => {
   const perRow = { spec: 2.0, compare: 3.0, bars: 2.3, timeline: 2.0 }[p.kind] || 2.0;
   const s = Math.round(Math.min(H * (band.land ? 0.062 : 0.034), avail / (n * perRow + (p.kind === "compare" ? 1.2 : 0))));
 
-  // 进场:0.28 秒从 1.06 倍推到 1 倍,模糊收拢;出场 0.2 秒淡出
-  const enter = ease(clamp01(t / 0.28));
-  const out = inOut(t, o.dur, 0.001, 0.2);
+  // 进场:DUR.in 秒从 1.06 倍推到 1 倍,模糊收拢;出场 DUR.out 秒淡出
+  const enter = after(t, 0, DUR.in);
+  const out = inOut(t, o.dur, 0.001);
 
   const reveal = (i, step) => {
     const at = rowAt(p.rows[i], i, step);
-    return { at, k: popIn(frame, fps, at, { damping: 17, stiffness: 190 }) };
+    return { at, k: popIn(frame, fps, at, SPRING.pop) };
   };
-  const roll = (at) => ease(clamp01((t - at) / 0.6));
+  const roll = (at) => after(t, at, DUR.roll);
   // 同一张图里同一列字号一致(各行按最长的那行缩)
   const same = (texts, size, maxW, extra = 0) => Math.min(size, ...texts.map((x) => fitSize(String(x ?? ""), size, maxW, extra)));
 
@@ -86,7 +88,7 @@ export const Chart = ({ o, fps, band, theme }) => {
           {r.tag && <div style={{ fontSize: s * 0.42, color: pal.muted, marginTop: s * 0.05 }}>{r.tag}</div>}
         </div>
         <div style={{ position: "absolute", left: 0, bottom: 0, height: Math.max(2, s * 0.04),
-          width: `${ease(clamp01((t - at) / 0.45)) * 100}%`, background: pal.rule }} />
+          width: `${after(t, at, DUR.rule) * 100}%`, background: pal.rule }} />
       </div>
     );
     });
@@ -98,10 +100,10 @@ export const Chart = ({ o, fps, band, theme }) => {
     const lfs = same(p.rows.map((r) => r.label), s * 0.72, innerW * 0.2);
     return p.rows.map((r, i) => {
       const { at, k } = reveal(i, 0.7);
-      const k2 = popIn(frame, fps, at + 0.25, { damping: 17, stiffness: 190 });
+      const k2 = popIn(frame, fps, at + 0.25, SPRING.pop);
       const [x, y] = nums[i];
       const max = Math.max(x || 0, y || 0, 1e-9);
-      const grow = ease(clamp01((t - at) / 0.6));
+      const grow = after(t, at, DUR.grow);
       const bar = (v, color, side, kk) => (x != null && y != null ? (
         <div style={{ flex: 1, display: "flex", justifyContent: side === "l" ? "flex-end" : "flex-start" }}>
           <div style={{ width: `${(v / max) * 100 * grow * kk}%`, height: s * 0.26, background: color,
@@ -125,7 +127,7 @@ export const Chart = ({ o, fps, band, theme }) => {
           </div>
           {r.tag && (
             <div style={{ textAlign: "center", marginTop: s * 0.18, whiteSpace: "nowrap", color: pal.muted,
-              fontSize: fitSize(r.tag, s * 0.4, innerW * 0.7), opacity: clamp01((t - at - 0.5) / 0.3) }}>{r.tag}</div>
+              fontSize: fitSize(r.tag, s * 0.4, innerW * 0.7), opacity: fadeLate(t, at) }}>{r.tag}</div>
           )}
         </div>
       );
@@ -143,7 +145,7 @@ export const Chart = ({ o, fps, band, theme }) => {
     const barMax = Math.max(innerW * 0.22, innerW - labelW - s * 0.5 - Math.min(textW, innerW * 0.4));
     return p.rows.map((r, i) => {
       const { at, k } = reveal(i, 0.4);
-      const grow = ease(clamp01((t - at) / 0.7));
+      const grow = after(t, at, DUR.grow);
       const color = i === 0 ? a1 : pal.neutral;
       return (
         <div key={i} style={{ height: s * perRow, display: "flex", alignItems: "center",
@@ -157,7 +159,7 @@ export const Chart = ({ o, fps, band, theme }) => {
             <div style={{ fontSize: s * 1.05, lineHeight: 1.05, fontWeight: 900, color: i === 0 ? a1 : pal.ink,
               fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{countUp(r.values[0], grow)}</div>
             {r.tag && <div style={{ fontSize: fitSize(r.tag, tfs, innerW * 0.4), color: pal.muted, fontWeight: 700,
-              whiteSpace: "nowrap", marginTop: s * 0.08, opacity: clamp01((t - at - 0.5) / 0.3) }}>{r.tag}</div>}
+              whiteSpace: "nowrap", marginTop: s * 0.08, opacity: fadeLate(t, at) }}>{r.tag}</div>}
           </div>
         </div>
       );
@@ -166,7 +168,7 @@ export const Chart = ({ o, fps, band, theme }) => {
 
   const rowsTimeline = () => {
     const last = rowAt(p.rows[n - 1], n - 1, 0.45);
-    const line = ease(clamp01((t - 0.3) / Math.max(0.5, last)));
+    const line = after(t, 0.3, Math.max(0.5, last));
     return (
       <div style={{ position: "relative" }}>
         <div style={{ position: "absolute", left: s * 0.22, top: s * 0.5, width: Math.max(2, s * 0.06),

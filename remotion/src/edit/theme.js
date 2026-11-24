@@ -6,8 +6,23 @@ export const FONT = '"EditFont","Noto Sans SC Black","Source Han Sans SC Heavy",
   + '"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","WenQuanYi Zen Hei",sans-serif';
 export const YELLOW = "#FFE14D";
 
+// ---- 动画曲线和时长:组件里只引用这里的名字,不再各写各的数(节奏统一,要调只改这里)
+// 缓动:ease = 快出慢停(入场、滚数、拉线);easeInOut = 两头慢(运镜、甩镜)
 export const ease = Easing.bezier(0.16, 1, 0.3, 1);
 export const easeInOut = Easing.bezier(0.45, 0, 0.55, 1);
+// 弹簧:snap = 砸 / 弹出,有明显回弹(钩子、关键句);pop = 元素入场,轻微回弹(卡片行、眉题、大数字);
+// soft = 不回弹(压暗底色)
+export const SPRING = {
+  snap: { damping: 12, stiffness: 220 },
+  pop: { damping: 17, stiffness: 190 },
+  soft: { damping: 20, stiffness: 160 },
+};
+// 时长(秒):in / out = 叠加层整体进出场;slam = 钩子第一行砸下;stagger = 多行依次出的间隔;
+// roll = 数字滚到位;grow = 柱子 / 进度条长满;rule = 细线拉开;fade = 小字淡入,晚 fadeAt 出
+export const DUR = {
+  in: 0.25, out: 0.22, slam: 0.18, stagger: 0.1,
+  roll: 0.7, grow: 0.6, rule: 0.4, fade: 0.3, fadeAt: 0.5,
+};
 export const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
 export const src = (s) => (/^(https?:|data:)/.test(s) ? s : staticFile(s));
@@ -90,14 +105,19 @@ export const countUp = (value, p) => {
   return `${parts[2]}${(parts[0] * clamp01(p)).toFixed(parts[1])}${parts[3]}`;
 };
 
-export const popIn = (frame, fps, delay = 0, cfg = { damping: 11, stiffness: 200 }) =>
+export const popIn = (frame, fps, delay = 0, cfg = SPRING.snap) =>
   spring({ frame: frame - Math.round(delay * fps), fps, config: cfg });
 
 // 进 / 出场:前 inS 秒从 0 到 1,最后 outS 秒回到 0(缓动)
-export const inOut = (t, dur, inS = 0.3, outS = 0.25) => {
+export const inOut = (t, dur, inS = DUR.in, outS = DUR.out) => {
   const a = ease(clamp01(t / inS));
   const b = outS > 0 ? ease(clamp01((dur - t) / outS)) : 1;
   return Math.min(a, b);
 };
+
+// 从 at 秒起 d 秒走完的缓动进度(0..1)
+export const after = (t, at, d) => ease(clamp01((t - at) / d));
+// 小字淡入:晚 DUR.fadeAt 秒、DUR.fade 秒淡完(线性)
+export const fadeLate = (t, at) => clamp01((t - at - DUR.fadeAt) / DUR.fade);
 
 export const lerp = (p, a, b) => interpolate(p, [0, 1], [a, b]);

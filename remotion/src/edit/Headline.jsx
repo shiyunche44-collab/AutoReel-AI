@@ -5,7 +5,8 @@
 import React from "react";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import {
-  FONT, clamp01, countUp, ease, fitSize, hotSpans, inOut, plate, popIn, strokeText,
+  DUR, FONT, SPRING, after, clamp01, countUp, fadeLate, fitSize, hotSpans, inOut, plate, popIn,
+  strokeText,
 } from "./theme.js";
 
 const SKEW = "skewX(-9deg)"; // 粗斜体:字体没有斜体字形,统一用斜切,各家字体效果一致
@@ -34,7 +35,7 @@ export const CHook = ({ o, accent, fps, band }) => {
   const size = Math.round(band.unit * 0.15);
   const maxW = band.w * (band.land ? 0.84 : band.safe.right - band.safe.left);
   const first = fitSize(lines[0], size, maxW, 0.3);
-  const out = inOut(t, o.dur, 0.001, 0.22);
+  const out = inOut(t, o.dur, 0.001);
   // 竖屏:压在标题区偏下(画面中上),不挡车身中段,也离开底部文案区
   const place = band.land
     ? { justifyContent: "center", alignItems: "center", paddingBottom: "6%" }
@@ -46,7 +47,7 @@ export const CHook = ({ o, accent, fps, band }) => {
       opacity: out }}>
       {lines.map((line, i) => {
         // 第一行 0.18 秒砸下来(放大 + 模糊收拢),第二行晚 0.2 秒弹出
-        const k = i === 0 ? ease(clamp01(t / 0.18)) : popIn(frame, fps, 0.2, { damping: 12, stiffness: 230 });
+        const k = i === 0 ? after(t, 0, DUR.slam) : popIn(frame, fps, 0.2, SPRING.snap);
         const fs = i === 0 ? first : Math.min(fitSize(line, size * 0.5, maxW, 0.7), first * 0.6);
         return (
           <div key={i} style={{
@@ -74,8 +75,8 @@ export const Headline = ({ o, accent, fps, band }) => {
   const size = Math.round(band.unit * (band.land ? 0.105 : 0.085));
   const maxW = band.w * (band.land ? 0.62 : band.safe.right - band.safe.left);
   const first = fitSize(lines[0], size, maxW, 0.3);
-  const out = inOut(t, o.dur, 0.001, 0.22);
-  const glow = popIn(frame, fps, 0, { damping: 20, stiffness: 160 });
+  const out = inOut(t, o.dur, 0.001);
+  const glow = popIn(frame, fps, 0, SPRING.soft);
   return (
     <AbsoluteFill style={{ opacity: out }}>
       {/* 左上角压暗一点,白字压在亮天空上也清楚 */}
@@ -84,10 +85,10 @@ export const Headline = ({ o, accent, fps, band }) => {
       <div style={{ position: "absolute", left: "6%", top: band.land ? "8%" : "11%" }}>
         {o.props.kicker && (
           <Kicker text={o.props.kicker} size={Math.round(first * 0.34)} accent={accent}
-            p={popIn(frame, fps, 0, { damping: 16, stiffness: 220 })} />
+            p={popIn(frame, fps, 0, SPRING.pop)} />
         )}
         {lines.map((line, i) => {
-          const p = popIn(frame, fps, 0.06 + i * 0.1, { damping: 13, stiffness: 210 });
+          const p = popIn(frame, fps, 0.06 + i * DUR.stagger, SPRING.snap);
           const fs = i === 0 ? first : Math.min(fitSize(line, size * 0.5, maxW, 0.3), first * 0.56);
           return (
             <div key={i} style={{
@@ -111,15 +112,15 @@ export const BigStat = ({ o, accent, fps, band }) => {
   const frame = useCurrentFrame();
   const t = frame / fps;
   const at = o.props.at || 0;
-  const roll = ease(clamp01((t - at) / 0.8));
+  const roll = after(t, at, DUR.roll);
   const land = band.land;
   const size = Math.round(band.unit * (land ? 0.22 : 0.15));
   const maxW = band.w * (land ? 0.7 : (band.safe.right - band.safe.left) * 0.86);
   const fs = fitSize(o.props.value, size, maxW, 0.3);
-  const enter = popIn(frame, fps, 0, { damping: 18, stiffness: 170 });
-  const out = inOut(t, o.dur, 0.001, 0.25);
+  const enter = popIn(frame, fps, 0, SPRING.pop);
+  const out = inOut(t, o.dur, 0.001);
   // 滚到位时轻轻顶一下
-  const settle = t > at + 0.8 ? 1 + 0.05 * Math.max(0, 1 - (t - at - 0.8) * 5) : 1;
+  const settle = t > at + DUR.roll ? 1 + 0.05 * Math.max(0, 1 - (t - at - DUR.roll) * 5) : 1;
   const label = Math.round(fs * (land ? 0.24 : 0.26));
   const body = (
     <>
@@ -132,7 +133,7 @@ export const BigStat = ({ o, accent, fps, band }) => {
       </div>
       {o.props.note && (
         <div style={{ fontFamily: FONT, fontWeight: 900, fontSize: label * 0.85, color: "#fff",
-          marginTop: label * 0.4, opacity: clamp01((t - at - 0.5) / 0.3),
+          marginTop: label * 0.4, opacity: fadeLate(t, at),
           transform: SKEW, ...strokeText(label * 0.85, 0.06) }}>{o.props.note}</div>
       )}
     </>

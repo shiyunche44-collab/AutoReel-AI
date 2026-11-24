@@ -2,19 +2,19 @@
 // 替代 classic 的章节小标和底部进度条。
 import React from "react";
 import { AbsoluteFill, useCurrentFrame } from "remotion";
-import { FONT, clamp01, ease, fitSize, inOut, strokeText } from "./theme.js";
+import { DUR, FONT, after, fitSize, inOut, strokeText } from "./theme.js";
 
 export const ChapterCard = ({ o, accent, fps, band }) => {
   const frame = useCurrentFrame();
   // 换章时素材带先 whip 甩进来,Edit.jsx 已把这一层的起点挪到 whip 落定之后
   const t = frame / fps;
-  const k = inOut(t, o.dur, 0.22, 0.2);
+  const k = inOut(t, o.dur);
   const size = Math.round(band.unit * (band.land ? 0.1 : 0.075));
   const name = String(o.props.name || "");
   const fs = fitSize(name, size, band.w * 0.8, 0.3);
   const n = String(o.props.n || 1).padStart(2, "0");
   const total = o.props.total ? ` / ${String(o.props.total).padStart(2, "0")}` : "";
-  const line = ease(clamp01((t - 0.08) / 0.4));
+  const line = after(t, 0.08, DUR.rule);
   const small = Math.round(fs * 0.3);
   return (
     <AbsoluteFill style={{ backdropFilter: `blur(${(k * 18).toFixed(1)}px)`,
