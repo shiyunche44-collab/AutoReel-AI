@@ -7,6 +7,8 @@
 时间线读 `edit_timeline_trial.json`(先跑 scripts/edit_v2_trial.py);素材预处理复用 `_edit/public`。
 每组参数写成空格分隔的 `键=值`,键是 Remotion CLI 的长参数名去掉 `--`(gl、concurrency、
 jpeg-quality、x264-preset、hardware-acceleration、offthreadvideo-cache-size-in-bytes……)。
+`--strip` 去掉某些层再渲(量每一层的开销):captions / overlays / overlay:<类型> / video / still / beat,
+逗号分隔;会叠加在每组参数上。
 输出写到 `_edit/bench/`,跑完删掉;只读库,不改项目状态。
 """
 from __future__ import annotations
@@ -42,6 +44,26 @@ def _flags(variant: str) -> list[str]:
     return [f"--{kv}" for kv in variant.split() if "=" in kv and kv != "gl=none"]
 
 
+def strip(props: dict, what: str) -> dict:
+    """按 `--strip` 去掉层:被去掉的刀换成纯色(不留空洞,免得省下的是"没画东西"之外的开销)。"""
+    out = json.loads(json.dumps(props))
+    for w in filter(None, (x.strip() for x in what.split(","))):
+        if w == "captions":
+            out["captions"] = []
+        elif w == "overlays":
+            out["overlays"] = []
+        elif w.startswith("overlay:"):
+            out["overlays"] = [o for o in out["overlays"] if o["type"] != w.split(":", 1)[1]]
+        elif w in ("video", "still", "beat"):
+            for c in out["clips"]:
+                if c["kind"] == w:
+                    c["src"] = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+                    c["kind"] = "still"
+        else:
+            raise SystemExit(f"不认识的 --strip:{w}")
+    return out
+
+
 def run(props_path: Path, public: Path, out_dir: Path, frames: str, variant: str,
         preview: bool) -> dict:
     _, quality = edit_render._quality(preview)
@@ -72,6 +94,8 @@ def main() -> int:
     ap.add_argument("--frames", default="0-599", help="帧范围 a-b(默认前 20 秒)")
     ap.add_argument("--variant", action="append", help="一组参数,可多次给")
     ap.add_argument("--preview", action="store_true", help="用门禁 B 预览的画质档")
+    ap.add_argument("--strip", action="append", default=[],
+                    help="去掉的层,可多次给,每个值单独成一组(见说明)")
     ap.add_argument("--repeat", type=int, default=1, help="每组跑几次(取最快)")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
@@ -89,20 +113,25 @@ def main() -> int:
     out_dir = work / "bench"
     out_dir.mkdir(parents=True, exist_ok=True)
     props = edit_render.stage_media(tl, work / "public")
-    props_path = out_dir / "timeline.json"
-    props_path.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
     print(f"{args.project_id} {tl.width}x{tl.height} 帧 {args.frames},"
           f"默认并发 {edit_render.concurrency()}、gl {edit_render.gl() or 'Chrome 默认'}")
     rows = []
     try:
-        for variant in args.variant or DEFAULT_VARIANTS:
-            best = None
-            for _ in range(max(1, args.repeat)):
-                row = run(props_path, work / "public", out_dir, args.frames, variant, args.preview)
-                if best is None or (row["ok"] and row["fps"] > best["fps"]):
-                    best = row
-            rows.append(best)
-            print(json.dumps(best, ensure_ascii=False), flush=True)
+        for what in [""] + args.strip if args.strip else [""]:
+            props_path = out_dir / "timeline.json"
+            props_path.write_text(json.dumps(strip(props, what), ensure_ascii=False),
+                                  encoding="utf-8")
+            for variant in args.variant or ([""] if args.strip else DEFAULT_VARIANTS):
+                best = None
+                for _ in range(max(1, args.repeat)):
+                    row = run(props_path, work / "public", out_dir, args.frames, variant,
+                              args.preview)
+                    if best is None or (row["ok"] and row["fps"] > best["fps"]):
+                        best = row
+                if what:
+                    best["strip"] = what
+                rows.append(best)
+                print(json.dumps(best, ensure_ascii=False), flush=True)
     finally:
         shutil.rmtree(out_dir, ignore_errors=True)
     return 0 if all(r["ok"] for r in rows) else 1

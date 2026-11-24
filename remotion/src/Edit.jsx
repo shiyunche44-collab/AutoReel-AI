@@ -14,8 +14,8 @@
 //   实拍按主体跟随裁成 9:16(clip.focus → clip.focus_to 缓慢平移);车太宽装不下的
 //   刀(clip.fit = "blur")整幅放中间、同一画面模糊铺底
 // 横屏:素材带即全屏。
-import React from "react";
-import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig } from "remotion";
+import React, { useMemo } from "react";
+import { AbsoluteFill, Sequence, useVideoConfig } from "remotion";
 import { YELLOW } from "./edit/theme.js";
 import { BandClip, WHIP, grid, useEmbeddedFont } from "./edit/Media.jsx";
 import { BigStat, CHook, Headline } from "./edit/Headline.jsx";
@@ -51,17 +51,16 @@ const Vignette = () => (
 // ---------------------------------------------------------------- 整片
 export const Edit = (props) => {
   const { fps, width, height } = useVideoConfig();
-  const frame = useCurrentFrame();
-  const now = frame / fps;
   const g = grid(width, height);
   const theme = props.theme || {};
   const accent = theme.accent || props.accent || "#FF5A1F";
-  const clips = whipPlan(props.clips || []);
+  // 时间线在整次渲染里不变:换章方向和叠加层的延后只算一次,不随帧重算
+  const clips = useMemo(() => whipPlan(props.clips || []), [props.clips]);
   const seq = (start, dur) => ({ from: Math.round(start * fps), durationInFrames: Math.max(1, Math.round(dur * fps)) });
   const box = { w: width, h: g.band.height };
   const band = { ...g.band, w: width, land: !g.portrait, unit: g.unit, safe: g.safe };
   // 和换章 whip 同时开始的叠加层(章节卡、章节首拍的大数字 / 图表)等素材甩到位再出
-  const whips = clips.filter((c) => c.transition === "whip").map((c) => c.start);
+  const whips = useMemo(() => clips.filter((c) => c.transition === "whip").map((c) => c.start), [clips]);
   const lead = (o) => (whips.some((s) => Math.abs(s - o.start) < 0.08) ? Math.min(WHIP / 2, o.dur / 4) : 0);
   useEmbeddedFont(props.font);
 
@@ -89,10 +88,20 @@ export const Edit = (props) => {
         </Sequence>
       ))}
       <AbsoluteFill>
-        {(props.captions || []).filter((c) => now >= c.start && now < c.end).map((c, i) => (
-          <CleanCue key={i} cue={c} bottom={g.capBottom} size={g.portrait ? 0.075 : 0.065}
-            maxW={g.portrait ? g.safe.right - g.safe.left : 0.9} hot={YELLOW} />
-        ))}
+        {(props.captions || []).map((c, i) => {
+          // 每条字幕一个 Sequence(不在场的不参与渲染)。起点取 ceil:和"now >= start 才出"同一帧;
+          // 起点取整的零头交还给 CleanCue 的 start,淡入的 t 和放在整片时间轴上一样
+          const from = Math.ceil(c.start * fps - 1e-6);
+          const to = Math.ceil(c.end * fps - 1e-6);
+          if (to <= from) return null;
+          return (
+            <Sequence key={`s${i}`} from={from} durationInFrames={to - from} layout="none">
+              <CleanCue cue={{ ...c, start: c.start - from / fps }} bottom={g.capBottom}
+                size={g.portrait ? 0.075 : 0.065} maxW={g.portrait ? g.safe.right - g.safe.left : 0.9}
+                hot={YELLOW} />
+            </Sequence>
+          );
+        })}
       </AbsoluteFill>
     </AbsoluteFill>
   );
