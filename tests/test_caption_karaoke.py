@@ -44,7 +44,7 @@ def test_no_ct_without_measured_times_or_switch():
 def test_captions_for_follows_switch(monkeypatch):
     lk = SimpleNamespace(accent=(255, 90, 31))
     ct = [0.1 * i for i in range(len(TEXT))]
-    monkeypatch.delenv("EDIT_V2_KARAOKE", raising=False)
-    assert all("ct" not in c for c in ep.captions_for([_cue(ct)], (1080, 1920), 30, lk, 20.0))
-    monkeypatch.setenv("EDIT_V2_KARAOKE", "1")
+    monkeypatch.delenv("EDIT_V2_KARAOKE", raising=False)  # 默认开
     assert all("ct" in c for c in ep.captions_for([_cue(ct)], (1080, 1920), 30, lk, 20.0))
+    monkeypatch.setenv("EDIT_V2_KARAOKE", "0")
+    assert all("ct" not in c for c in ep.captions_for([_cue(ct)], (1080, 1920), 30, lk, 20.0))
