@@ -22,9 +22,11 @@ python -m app.cli edit pick <pid> 3:0 <item_id> [<item_id> ...]   # 钉选,按�
 python -m app.cli edit put <pid> pins.json            # 批量:{"pins": {"3:0": ["id"]}, "unpin": ["5:1"]}
 python -m app.cli edit unpin <pid> 5:1                # 放开,回到自动取材
 python -m app.cli edit preview <pid>                  # 当场渲整片预览(几分钟,Bash 后台跑)
+python -m app.cli edit still <pid> --at 12.5 --at 30  # 只出这几个时刻的单帧(几秒)→ Read 看图
+python -m app.cli edit studio <pid>                   # Remotion Studio 打开时间线(调动画 / 版式用,只读)
 python -m app.cli review <pid> [--qa]                 # 一页看全;--qa 出逐帧联系表 + 音频检查
 ```
-批量改动用 `put` 一次提交：每钉选一次都要重编一遍时间线。钉选全部改完，再跑一次 `preview`。
+批量改动用 `put` 一次提交：每钉选一次都要重编一遍时间线。钉选全部改完，再跑一次 `preview`。只想确认某几处（叠字、章节卡、竖屏裁切）用 `still` 抽帧，不必渲整片。
 
 ## 挑画面的标准（看拼图时逐条过）
 1. **观众要能"看到这半句在讲什么"**。讲后排就给后排，讲充电口就给充电口特写。候选里标了"对题"的优先，但最后以你看图的判断为准。

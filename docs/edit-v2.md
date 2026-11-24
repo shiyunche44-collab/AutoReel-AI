@@ -137,6 +137,17 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏
 3. 渲染时长:Remotion 比 ffmpeg 慢。4 核云容器实测 20 秒成片约 70 秒(竖屏模糊底图改成预先抽帧
    模糊的小图后,比实时 CSS 模糊快约 2.4 倍),本机核数多会更快。`EDIT_V2_CONCURRENCY`(默认 6)控制并发,`EDIT_V2_GL`(默认 `angle` 走显卡,失败自动退回 Chrome 默认并记降级 `remotion.gl_fallback`;`default` 关掉)选 GL 后端,`EDIT_V2_TIMEOUT` 默认 3600 秒。实测和参数对比见 `docs/refactor-baseline/remotion_s1.md`,自己机器上用 `scripts/remotion_bench.py` 重测。
 
+## 调试:props 结构、单帧、Studio
+
+- `remotion/src/schema.mjs`(zod)是 `Edit` 合成的 props 结构,挂在 `<Composition schema>`:Studio 里按字段改,
+  渲染前 Remotion 也按它校验。只约束组件真读的字段,多余的键放行(老时间线照样能渲)。
+  Python 侧新加组件要读的字段时同步改它;`tests/test_remotion_schema.py` 拿 `Timeline.to_props()` 样例校验。
+- `python -m app.cli edit still <pid> --at 秒 [--at …] [--trial]`:`remotion/scripts/still.mjs` 打包一次、
+  开一个浏览器逐帧 `renderStill`,5 帧约 9 秒,图在 `_edit/stills/`。
+- `python -m app.cli edit studio <pid> [--trial]`:后台起 Studio(默认端口 3210,日志 `_edit/studio.log`),
+  返回 URL 和停止命令。Studio 里改 props 不写回项目。
+- 两者都经 `render.stage_media` 用 `_edit/public`(和正式合成共用),只读库(`app/pipeline/edit/studio.py`)。
+
 ## 画质与字体
 
 - 输出:h264,CRF 16(`EDIT_V2_CRF`),x264 `slow`(`EDIT_V2_X264_PRESET`),**标准范围 yuv420p + bt709**。

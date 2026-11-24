@@ -917,6 +917,57 @@ def cmd_edit_preview(args: argparse.Namespace) -> dict[str, Any]:
             "next": "review <pid> --qa 出逐帧联系表和音频检查"}
 
 
+def cmd_edit_still(args: argparse.Namespace) -> dict[str, Any]:
+    """按时间线出这几个时刻的单帧图(不渲整片),用 Read 看。"""
+    from ..pipeline.edit import studio
+
+    _project(args.project)
+    try:
+        got = studio.stills(args.project, args.at, trial=args.trial, scale=args.scale)
+    except studio.InspectError as exc:
+        raise Rejected(str(exc)) from exc
+    return {"frames": got, "next": "用 Read 看图;要连着看动画用 edit studio <pid>"}
+
+
+def cmd_edit_studio(args: argparse.Namespace) -> dict[str, Any]:
+    """在 Remotion Studio 里打开这个项目的时间线(后台常驻,日志落 `_edit/studio.log`)。
+    只是调试:Studio 里改的 props 不会写回项目。"""
+    import subprocess
+    import urllib.request
+
+    from ..pipeline import caption_layer
+    from ..pipeline.edit import studio
+
+    _project(args.project)
+    try:
+        cmd, url = studio.studio_cmd(args.project, trial=args.trial, port=args.port)
+    except studio.InspectError as exc:
+        raise Rejected(str(exc)) from exc
+    log = config.project_dir(args.project) / "_edit" / "studio.log"
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(
+        subprocess, "DETACHED_PROCESS", 0)
+    with open(log, "w", encoding="utf-8") as fh:  # 输出进文件:没人读的管道写满会卡死 Studio
+        proc = subprocess.Popen(cmd, cwd=caption_layer.REMOTION_DIR, env=caption_layer._env(),
+                                stdout=fh, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                creationflags=flags)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise Rejected(f"Studio 退出了(码 {proc.returncode}),看 {log}")
+        try:
+            opener.open(f"http://127.0.0.1:{args.port}/", timeout=2).close()
+            break
+        except OSError:
+            time.sleep(1)
+    else:
+        proc.kill()
+        raise Rejected(f"Studio 90 秒没起来,看 {log}")
+    return {"url": url, "pid": proc.pid, "log": str(log),
+            "stop": f"Stop-Process -Id {proc.pid}",
+            "note": "Studio 里改 props 只影响预览,不写回项目;改完时间线重跑 edit studio"}
+
+
 # --------------------------------------------------------------------------
 # 命令行
 # --------------------------------------------------------------------------
@@ -1054,7 +1105,7 @@ def build_parser() -> argparse.ArgumentParser:
     sw.add_argument("key")
 
     ed = add("edit", lambda a: None,
-             "剪辑(门禁 B):sheet / candidates / pick / put / unpin / check / preview")
+             "剪辑(门禁 B):sheet / candidates / pick / put / unpin / check / preview / still / studio")
     ed_sub = ed.add_subparsers(dest="edit_cmd", required=True)
     es = with_pid(add("sheet", cmd_edit_sheet, "整片刀表拼图(每刀一格)", ed_sub))
     es.add_argument("--beats", default="", help="只看这几拍,如 3-7 或 2,5")
@@ -1070,6 +1121,15 @@ def build_parser() -> argparse.ArgumentParser:
     eu.add_argument("keys", nargs="+")
     with_pid(add("check", cmd_edit_check, "时间线体检", ed_sub))
     with_pid(add("preview", cmd_edit_preview, "当场渲一版整片预览(几分钟,可后台跑)", ed_sub))
+    est = with_pid(add("still", cmd_edit_still, "按时刻出单帧图(不渲整片,几秒)", ed_sub))
+    est.add_argument("--at", type=float, action="append", required=True,
+                     help="秒,可多次给")
+    est.add_argument("--trial", action="store_true", help="读试片脚本的时间线")
+    est.add_argument("--scale", type=float, default=0.5, help="相对成片尺寸(默认半尺寸)")
+    esd = with_pid(add("studio", cmd_edit_studio, "在 Remotion Studio 里打开时间线(调试)",
+                       ed_sub))
+    esd.add_argument("--trial", action="store_true", help="读试片脚本的时间线")
+    esd.add_argument("--port", type=int, default=3210)
 
     op = add("ops", lambda a: None, "运维:删项目、改视觉包 / 预算、发布、登录、过验证码、解冷却")
     ops.register(op.add_subparsers(dest="ops_cmd", required=True), add)

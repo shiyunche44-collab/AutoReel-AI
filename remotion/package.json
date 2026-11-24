@@ -2,12 +2,18 @@
   "name": "autoreel-ai-remotion",
   "private": true,
   "description": "整片合成(剪辑 v2,唯一的合成器),由 app/pipeline/edit/render.py 调用",
+  "scripts": {
+    "studio": "remotion studio src/index.jsx --no-open",
+    "check-props": "node scripts/check-props.mjs",
+    "still": "node scripts/still.mjs"
+  },
   "dependencies": {
     "@remotion/bundler": "4.0.529",
     "@remotion/cli": "4.0.529",
     "@remotion/renderer": "4.0.529",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "remotion": "4.0.529"
+    "remotion": "4.0.529",
+    "zod": "4.5.4"
   }
 }
