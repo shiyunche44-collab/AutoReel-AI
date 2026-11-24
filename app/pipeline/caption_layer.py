@@ -96,9 +96,11 @@ def mark_words(text: str) -> list[dict[str, Any]]:
 
 def build_layer(cues: Sequence[Mapping[str, Any]], size: tuple[int, int], fps: int,
                 accent: tuple[int, int, int], *, duration: float | None = None,
-                limit: int = MAX_CHARS, hot: bool = True) -> dict[str, Any]:
+                limit: int = MAX_CHARS, hot: bool = True, chars: bool = False) -> dict[str, Any]:
     """字幕 cue(旁白每句一条)→ Remotion props。长句切短(每条至多 `limit` 字),时间按字数比例分。
-    `hot=False`:不标关键词(整条一个词,剪辑 v2 的白字字幕用)。"""
+    `hot=False`:不标关键词(整条一个词,剪辑 v2 的白字字幕用)。
+    `chars=True`:量过逐字时刻(`char_t`)的句子,每条再带 `ct`(每个字念出的秒数,相对这一条的
+    `start`),给逐字点亮字幕用;没量过的不带(画面上整条照常白字,不按字数瞎估)。"""
     shown: list[dict[str, Any]] = []
     for cue in cues:
         start, end = float(cue["start"]), float(cue["end"])
@@ -133,7 +135,11 @@ def build_layer(cues: Sequence[Mapping[str, Any]], size: tuple[int, int], fps: i
                 words.append({**w, "start": round(max(t, ws), 3)})
             for w in words:
                 w.pop("at")
-            shown.append({"start": round(t, 3), "end": round(t + d, 3), "words": words})
+            row: dict[str, Any] = {"start": round(t, 3), "end": round(t + d, 3), "words": words}
+            if chars and char_t:
+                base = char_t[spans[k]]
+                row["ct"] = [round(max(0.0, char_t[spans[k] + j] - base), 3) for j in range(len(p))]
+            shown.append(row)
             t += d
     end_all = max((c["end"] for c in shown), default=0.0)
     return {

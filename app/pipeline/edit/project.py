@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import nullcontext
@@ -254,12 +255,18 @@ CLEAN_CAPTION_CHARS = 16
 
 def captions_for(cues: Sequence[Mapping[str, Any]], size: tuple[int, int], fps: int, lk: Any,
                  duration: float) -> list[dict[str, Any]]:
-    """旁白 cue → 时间线字幕:白字无底、不做关键词变色,横屏一行放 16 字。"""
+    """旁白 cue → 时间线字幕:白字无底、不做关键词变色,横屏一行放 16 字。
+    `EDIT_V2_KARAOKE=1` 时带逐字时刻(`ct`),Captions.jsx 按旁白逐字点亮(没开时 props 不变)。"""
     if not cues:
         return []
     limit = CLEAN_CAPTION_CHARS if size[0] >= size[1] else caption_layer.MAX_CHARS
     return caption_layer.build_layer(cues, size, fps, lk.accent, duration=duration,
-                                     limit=limit, hot=False)["cues"]
+                                     limit=limit, hot=False, chars=karaoke())["cues"]
+
+
+def karaoke() -> bool:
+    """逐字点亮字幕开关(阶段 3 试验,默认关:等 A/B 样片定了再开)。"""
+    return os.getenv("EDIT_V2_KARAOKE", "0").strip().lower() in ("1", "true", "on", "yes")
 
 
 # --------------------------------------------------------------------------
