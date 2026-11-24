@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from "react";
 import {
   AbsoluteFill, Img, OffthreadVideo, staticFile, useCurrentFrame,
-  continueRender, delayRender,
+  cancelRender, continueRender, delayRender,
 } from "remotion";
 import { clamp01, easeInOut, src } from "./theme.js";
 
@@ -24,14 +24,17 @@ export const grid = (w, h) => {
   };
 };
 
-// 嵌入字体:FontFace 加载完才放行出帧,避免前几帧用了回退字体
+// 嵌入字体:FontFace 加载完才放行出帧,避免前几帧用了回退字体。
+// 本地文件,失败基本是文件坏了 / 路径错了:重试两次后直接让渲染失败(cancelRender),
+// 不静默退回系统字体(那样字重字宽全变,成片还会被当成正常的放行)
 export const useEmbeddedFont = (file) => {
-  const [handle] = useState(() => (file ? delayRender("edit-font") : null));
+  const [handle] = useState(() =>
+    file ? delayRender("edit-font", { timeoutInMilliseconds: 30000, retries: 2 }) : null);
   useEffect(() => {
     if (!file) return;
     const face = new FontFace("EditFont", `url(${staticFile(file)})`);
     face.load().then((f) => { document.fonts.add(f); continueRender(handle); })
-      .catch(() => continueRender(handle));
+      .catch((err) => cancelRender(new Error(`剪辑字体加载失败 ${file}:${err}`)));
   }, [file, handle]);
 };
 
@@ -104,7 +107,7 @@ export const Media = ({ clip, fps, cover = true, box = null }) => {
   };
   if (clip.kind === "still") return <Img src={src(clip.src)} style={style} />;
   return (
-    <OffthreadVideo src={src(clip.src)} muted startFrom={Math.round((clip.src_in || 0) * fps)}
+    <OffthreadVideo src={src(clip.src)} muted trimBefore={Math.round((clip.src_in || 0) * fps)}
       style={style} />
   );
 };
@@ -119,7 +122,7 @@ const BlurFit = ({ clip, p, fps }) => {
   };
   const media = clip.kind === "still"
     ? <Img src={src(clip.src)} style={fg} />
-    : <OffthreadVideo src={src(clip.src)} muted startFrom={Math.round((clip.src_in || 0) * fps)} style={fg} />;
+    : <OffthreadVideo src={src(clip.src)} muted trimBefore={Math.round((clip.src_in || 0) * fps)} style={fg} />;
   return (
     <AbsoluteFill>
       {clip.backdrop && (

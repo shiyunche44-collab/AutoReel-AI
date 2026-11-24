@@ -135,7 +135,7 @@ python -I scripts/edit_v2_trial.py --landscape     # 横屏
 1. 本机 `remotion/` 下 `npm ci`(没装 Remotion 合成直接失败)。
 2. 门禁 B 通过后 COMPOSING 出片;`edit_timeline.json` 里每刀的 `text` 就是它取材用的半句。
 3. 渲染时长:Remotion 比 ffmpeg 慢。4 核云容器实测 20 秒成片约 70 秒(竖屏模糊底图改成预先抽帧
-   模糊的小图后,比实时 CSS 模糊快约 2.4 倍),本机核数多会更快。`EDIT_V2_CONCURRENCY`(默认 `50%`)控制并发,`EDIT_V2_TIMEOUT` 默认 3600 秒。
+   模糊的小图后,比实时 CSS 模糊快约 2.4 倍),本机核数多会更快。`EDIT_V2_CONCURRENCY`(默认 6)控制并发,`EDIT_V2_GL`(默认 `angle` 走显卡,失败自动退回 Chrome 默认并记降级 `remotion.gl_fallback`;`default` 关掉)选 GL 后端,`EDIT_V2_TIMEOUT` 默认 3600 秒。实测和参数对比见 `docs/refactor-baseline/remotion_s1.md`,自己机器上用 `scripts/remotion_bench.py` 重测。
 
 ## 画质与字体
 

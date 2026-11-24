@@ -156,6 +156,40 @@ def _quality(preview: bool) -> tuple[str, list[str]]:
                      f"--x264-preset={os.getenv('EDIT_V2_X264_PRESET', 'slow')}"]
 
 
+def concurrency() -> str:
+    """并发渲染的标签页数。16 核开发机实测(docs/refactor-baseline/remotion_s1.md):
+    4 → 6 快约 10%,再往上不涨(瓶颈转到解码 / 编码)。"""
+    return os.getenv("EDIT_V2_CONCURRENCY", "6")
+
+
+def gl() -> str:
+    """Chrome 的 GL 后端。angle(走显卡)竖屏比默认快约 20%、横屏约 10%,画面一致(PSNR 44dB,
+    差值肉眼不可见);swangle(纯软件)慢一半。没显卡 / 驱动挂了渲染失败时 render_video 退回默认。
+    `EDIT_V2_GL=default` 关掉。"""
+    v = os.getenv("EDIT_V2_GL", "angle").strip().lower()
+    return "" if v in ("", "default", "off") else v
+
+
+def remotion_cmd(props_path: Path, out: Path, public: Path, quality: list[str],
+                 extra: tuple[str, ...] = (), *, use_gl: bool = True) -> list[str]:
+    """Remotion CLI 渲染命令(render_video 和 scripts/remotion_bench.py 共用)。`extra` 里的
+    `--键=值` 替换掉同名的默认参数(CLI 遇到重复参数会报错)。"""
+    keys = {e.split("=", 1)[0] for e in extra}
+    cmd = [
+        config.motion_node(), str(caption_layer.REMOTION_DIR / caption_layer._CLI), "render",
+        "src/index.jsx", "Edit", out.as_posix(),
+        # 输出标准范围 yuv420p + bt709:默认的 yuvj420p 全范围在平台转码时常被当成标准范围,
+        # 画面发灰 / 暗部死黑
+        "--codec=h264", "--muted", "--image-format=jpeg", "--pixel-format=yuv420p",
+        "--color-space=bt709", *quality,
+        f"--public-dir={public.as_posix()}",
+        f"--props={props_path.as_posix()}", f"--browser-executable={caption_layer.browser()}",
+        f"--concurrency={concurrency()}", *([f"--gl={gl()}"] if use_gl and gl() else []),
+        "--timeout=90000", "--log=error", "--overwrite",
+    ]
+    return [a for a in cmd if a.split("=", 1)[0] not in keys] + list(extra)
+
+
 STATS_FILE = "render_stats.json"
 
 
@@ -208,29 +242,19 @@ def render_video(tl: Timeline, work: Path, *, preview: bool = False) -> Path:
     props_path = work / f"timeline_{key}.json"
     props_path.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
     tmp = work / f"{prefix}_{key}.part.mp4"
-    cmd = [
-        config.motion_node(), str(caption_layer.REMOTION_DIR / caption_layer._CLI), "render",
-        "src/index.jsx", "Edit", tmp.as_posix(),
-        # 输出标准范围 yuv420p + bt709:默认的 yuvj420p 全范围在平台转码时常被当成标准范围,
-        # 画面发灰 / 暗部死黑
-        "--codec=h264", "--muted", "--image-format=jpeg", "--pixel-format=yuv420p",
-        "--color-space=bt709", *quality,
-        f"--public-dir={(work / 'public').as_posix()}",
-        f"--props={props_path.as_posix()}", f"--browser-executable={caption_layer.browser()}",
-        f"--concurrency={os.getenv('EDIT_V2_CONCURRENCY', '4')}",
-        "--timeout=90000", "--log=error", "--overwrite",
-    ]
     t1 = time.perf_counter()
-    try:
-        proc = subprocess.run(cmd, cwd=caption_layer.REMOTION_DIR, env=caption_layer._env(),
-                              capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=RENDER_TIMEOUT)
-    except (OSError, subprocess.SubprocessError) as exc:
+    used_gl = gl() or "default"
+    proc = _run_remotion(remotion_cmd(props_path, tmp, work / "public", quality), tmp)
+    if not _rendered(proc, tmp) and gl():
+        # GL 后端起不来(远程桌面 / 没显卡 / 驱动问题):退回 Chrome 默认再渲一次
+        degrade.note("remotion.gl_fallback",
+                     f"--gl={gl()} 渲染失败,退回默认:" + _tail(proc)[-200:])
+        used_gl = "default"
+        proc = _run_remotion(remotion_cmd(props_path, tmp, work / "public", quality,
+                                          use_gl=False), tmp)
+    if not _rendered(proc, tmp):
         tmp.unlink(missing_ok=True)
-        raise EditRenderError(f"Remotion 调用失败:{exc}") from exc
-    if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
-        tmp.unlink(missing_ok=True)
-        raise EditRenderError("Remotion 渲染失败:" + (proc.stderr or proc.stdout or "")[-500:])
+        raise EditRenderError("Remotion 渲染失败:" + _tail(proc)[-500:])
     spent = time.perf_counter() - t1
     os.replace(tmp, out)
     props_path.unlink(missing_ok=True)
@@ -239,8 +263,27 @@ def render_video(tl: Timeline, work: Path, *, preview: bool = False) -> Path:
     # remotion_s 含 CLI 每次重新打包(webpack)的时间;单独的打包耗时见 verify_remotion_smoke
     _record(work, prefix, stage_s=staged, remotion_s=spent, cached=False, frames=frames,
             fps_rendered=round(frames / spent, 2) if spent > 0 else None,
-            concurrency=os.getenv("EDIT_V2_CONCURRENCY", "4"))
+            concurrency=concurrency(), gl=used_gl)
     return out
+
+
+def _run_remotion(cmd: list[str], tmp: Path) -> subprocess.CompletedProcess[str]:
+    tmp.unlink(missing_ok=True)
+    try:
+        return subprocess.run(cmd, cwd=caption_layer.REMOTION_DIR,
+                              env=caption_layer._env(), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=RENDER_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as exc:
+        tmp.unlink(missing_ok=True)
+        raise EditRenderError(f"Remotion 调用失败:{exc}") from exc
+
+
+def _rendered(proc: subprocess.CompletedProcess[str], tmp: Path) -> bool:
+    return proc.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 0
+
+
+def _tail(proc: subprocess.CompletedProcess[str]) -> str:
+    return proc.stderr or proc.stdout or ""
 
 
 def mux(video: Path, mix: Path | None, dest: Path, seconds: float) -> None:
