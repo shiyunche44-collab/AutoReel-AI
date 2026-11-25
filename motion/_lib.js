@@ -811,9 +811,11 @@
     // 画框往下挪到中间;模版说自己能铺高(opt.tall,剖视图)就把画框拉高,别留半屏空底
     const bare = !(D.chrome && D.title) && !(Array.isArray(D.marks) && D.marks.length) && !HF.rows.length;
     const tall = !!(opt && opt.tall);
+    // 竖屏字幕带从画高 70% 起(HF.grid.sub):画框 + 下面的文字区(约 300px)要在它上面收住,
+    // 原先画框从 596 起,文字区压进字幕带,大字幕盖住标注
     const box = !P ? { x: 90, y: 236, w: 1030, h: 659 }
-      : tall ? { x: 40, y: 596, w: 1000, h: bare ? 880 : 700 }
-      : { x: 40, y: bare ? 716 : 596, w: 1000, h: 640 };
+      : tall ? { x: 40, y: bare ? 330 : 240, w: 1000, h: bare ? 880 : 700 }
+      : { x: 40, y: bare ? 450 : 300, w: 1000, h: 640 };
     const frame = HF.add(HF.el("div", "mx-frame"));
     Object.assign(frame.style, { left: box.x + "px", top: box.y + "px", width: box.w + "px", height: box.h + "px" });
     const svg = HF.svg("svg", { width: box.w, height: box.h, viewBox: "0 0 1000 640" }, frame);

@@ -45,7 +45,9 @@ export const CleanCue = ({ cue, bottom = 0.075, size: rel = 0.065, maxW = 0.9, h
   const { fps, width, height } = useVideoConfig();
   const t = frame / fps - cue.start;
   const text = (cue.words || []).map((w) => w.text).join("") || cue.text || "";
-  const fs = fitSize(text, Math.round(Math.min(width, height) * rel), width * maxW);
+  // 字间距(每字 0.02em)和描边也占宽度:不算进去,11 字的句子在竖屏会把最后一个字挤到第二行
+  const fs = fitSize(text, Math.round(Math.min(width, height) * rel), width * maxW,
+    [...text].length * 0.02 + 0.2);
   const side = maxW >= 0.9 ? "5%" : "6%";
   return (
     <div style={{

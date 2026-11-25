@@ -67,8 +67,13 @@ def _token(ch: str) -> bool:
 
 
 def _cut_at(p: str, n: int, limit: int) -> int:
-    """对半切的位置落在数字 / 英文代号中间("2.5|K")时挪到最近的词边界(不超过 `limit`)。"""
+    """对半切的位置落在数字 / 英文代号中间("2.5|K"),或者把数字和单位拆开("593公|里")时,
+    挪到最近的词边界(不超过 `limit`)。"""
+    spans = [(m.start(), m.end()) for m in _HOT.finditer(p) if m.end() - m.start() > 1]
+
     def ok(j: int) -> bool:
+        if any(a < j < b for a, b in spans):
+            return False
         return not (_token(p[j - 1]) and _token(p[j]))
     if ok(n):
         return n

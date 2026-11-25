@@ -225,3 +225,24 @@ def test_piece_for_concatenates_and_needs_full_coverage(real_pool):
 def test_piece_for_chunk_uses_given_span(real_pool):
     out = library.piece_for("测试车", [{"item_id": "v2~1", "start": 10.0, "end": 15.0}], 4.0)
     assert out[0].item_id == "v2~1" and out[0].start == pytest.approx(10.0)
+
+
+def test_gate_b_replan_uses_project_knobs(monkeypatch):
+    """门禁 B 重编时间线要套项目的变体旋钮(pace 决定刀长),和 step 合成时一致;
+    否则审片时钉的刀口在合成时对不上半句,钉选整批作废(2026-11-24 冷知识第 1 期)。"""
+    from app import db
+    from app.pipeline import knobs, orchestrator
+
+    seen: list[str] = []
+    monkeypatch.setattr(orchestrator, "_theme_of",
+                        lambda project: (SimpleNamespace(vocab=None), SimpleNamespace(multi=False)))
+    monkeypatch.setattr(orchestrator, "_specs", lambda pid: [])
+    monkeypatch.setattr(orchestrator, "_variant_of", lambda pid: {"pace": "slow"})
+    monkeypatch.setattr(db, "get_shots", lambda pid, kind: [])
+    monkeypatch.setattr(db, "read_json", lambda pid, name, default=None: default)
+    monkeypatch.setattr(explainer, "materials_used", lambda pid, specs: None)
+    monkeypatch.setattr(edit_project, "plan",
+                        lambda *a, **k: seen.append(knobs.value("pace")))
+    orchestrator._replan_edit("p_x", {"title": "t", "subject": "s", "aspect": "9:16"},
+                              source="claude")
+    assert seen == ["slow"]

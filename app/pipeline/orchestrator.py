@@ -1102,8 +1102,10 @@ def _replan_edit(project_id: str, project: dict[str, Any], *, source: str,
     specs = _specs(project_id)
     rows = {r["idx"]: r for r in db.get_shots(project_id, "draft")}
     nar = db.read_json(project_id, "narration.json", {}) or {}
-    # 按项目的视觉包重编时间线(老项目存的已退役包名回到博主风)
-    with ledger.tag(project_id=project_id), looks.use(looks.of_project(project_id)):
+    # 按项目的视觉包和变体旋钮重编时间线(老项目存的已退役包名回到博主风)。
+    # 旋钮要和 step 里一致:pace 决定刀长,少了它审片时的刀口和成片对不上,钉选在合成时整批作废
+    with ledger.tag(project_id=project_id), looks.use(looks.of_project(project_id)), \
+            knobs.use(_variant_of(project_id)):
         edit_project.plan(project_id, specs, rows, nar, size=aspect.frame_size(project),
                           title=str(project.get("title") or ""),
                           subject=str(project.get("subject") or ""), subjects=names,

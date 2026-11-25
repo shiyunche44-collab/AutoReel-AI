@@ -44,3 +44,9 @@ def test_split_cue_never_cuts_inside_numbers_or_codes():
         assert "".join(parts) == text and all(len(p) <= limit for p in parts)
         for a, b in zip(parts, parts[1:]):
             assert not (cl._token(a[-1]) and cl._token(b[0])), (limit, parts)
+
+
+def test_split_cue_keeps_number_with_unit():
+    from app.pipeline.caption_layer import split_cue
+
+    assert split_cue("CLTC标称593公里的Model Y") == ["CLTC标称593公里", "的Model Y"]

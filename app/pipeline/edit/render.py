@@ -34,8 +34,12 @@ class EditRenderError(RuntimeError):
 
 
 def _public_name(path: str) -> str:
+    # 名字带上大小和修改时间:同一路径上的片段重渲过(比如机构画面改了版式),要换新名字,
+    # 否则 public 里留着旧链接、整片缓存键也不变,合成出来还是旧画面
     p = Path(path)
-    return hashlib.sha1(str(p.resolve()).encode("utf-8")).hexdigest()[:16] + p.suffix.lower()
+    st = p.stat()
+    ident = f"{p.resolve()}|{st.st_size}|{st.st_mtime_ns}"
+    return hashlib.sha1(ident.encode("utf-8")).hexdigest()[:16] + p.suffix.lower()
 
 
 FONT_SUFFIXES = (".ttf", ".otf", ".woff", ".woff2")
