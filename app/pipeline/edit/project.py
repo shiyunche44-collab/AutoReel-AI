@@ -489,7 +489,7 @@ def plan(project_id: str, specs: Sequence[ShotSpec], rows: Mapping[int, Mapping[
     total = sum(s.duration for s in beats)
     captions = captions_for(cues, size, render_mod.FPS, lk, total)
     card = outro.build(project_dir, size)
-    with library.banned_materials(sorted(banned)):
+    with library.banned_materials(sorted(banned)), library.portrait_frame(size[1] > size[0]):
         tl = build_timeline(
             beats, cues, size=size, fps=render_mod.FPS, pick=picker,
             beat_files={s.idx: _beat_file(rows.get(s.idx)) for s in beats},
@@ -687,6 +687,7 @@ def candidates(project_id: str, key: str, specs: Sequence[ShotSpec], *, subject:
     current = [str(p.get("item_id") or "") for p in old.get("pieces") or []]
     current_base = {library.base_item_id(i) for i in current}
     lib_items = {i.id: i for i in library.Library.load(car).items}
+    portrait = int(saved.get("height") or 0) > int(saved.get("width") or 0)
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for _ in range(max(1, pages)):
@@ -696,7 +697,7 @@ def candidates(project_id: str, key: str, specs: Sequence[ShotSpec], *, subject:
             into.extend(top)
             return None
 
-        with library.banned_materials(sorted(banned | seen)):
+        with library.banned_materials(sorted(banned | seen)), library.portrait_frame(portrait):
             got = library.fill(car, seconds, hint=spec.view, used=dict(used), recent=list(recent),
                                detail=text, role=role, views=views or None, choose=choose)
         items = caught or [lib_items.get(library.base_item_id(p.item_id)) for p in got]

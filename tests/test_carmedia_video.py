@@ -8,6 +8,7 @@ import pytest
 from app import config
 from app.pipeline import library as lib_mod
 from app.pipeline.library import Library
+from app.pipeline.library.model import MAX_CARMEDIA_SOURCES, ROUNDUP_MAX_SOURCES
 from app.providers import carmedia_video as cm
 from app.providers import official, platform_video
 
@@ -136,21 +137,28 @@ def _media(n: int) -> list[platform_video.PlatformHit]:
               uploader="汽车之家·到店实拍", duration=300) for n0 in range(n)]
 
 
-def test_carmedia_fills_third_party_slots_before_keyword_search(monkeypatch):
+def test_carmedia_has_own_quota_even_when_official_is_full(monkeypatch):
     _patch_official(monkeypatch, 12)
-    monkeypatch.setattr(cm, "videos", lambda *a, **k: _media(5))
-    monkeypatch.setattr(platform_video, "search",
-                        lambda q, **k: pytest.fail("车媒够数了,不该再关键词搜"))
+    monkeypatch.setattr(cm, "videos", lambda *a, **k: _media(8))
+    monkeypatch.setattr(platform_video, "search", lambda q, **k: [])
     lib = Library(subject="小米YU7")
     lib_mod.discover(lib, ["小米汽车"], [])
-    third = [s for s in lib.sources if not s.official]
-    assert len(third) == lib_mod.THIRD_PARTY_WITH_OFFICIAL
-    assert all(s.platform == "autohome" for s in third)
+    media = [s for s in lib.sources if s.platform == "autohome"]
+    assert len(media) == MAX_CARMEDIA_SOURCES
     # 官方的排在车媒前面
     assert all(s.official for s in lib.sources[:lib_mod.MAX_OFFICIAL_SOURCES])
 
 
-def test_keyword_search_only_tops_up_when_carmedia_is_short(monkeypatch):
+def test_roundup_pool_still_gets_carmedia_when_official_fills_it(monkeypatch):
+    _patch_official(monkeypatch, 12)
+    monkeypatch.setattr(cm, "videos", lambda *a, **k: _media(5))
+    monkeypatch.setattr(platform_video, "search", lambda q, **k: [])
+    lib = Library(subject="小米YU7")
+    lib_mod.discover(lib, ["小米汽车"], [], max_sources=ROUNDUP_MAX_SOURCES)
+    assert sum(1 for s in lib.sources if s.platform == "autohome") == ROUNDUP_MAX_SOURCES
+
+
+def test_keyword_search_fills_third_party_slots_besides_carmedia(monkeypatch):
     _patch_official(monkeypatch, 12)
     monkeypatch.setattr(cm, "videos", lambda *a, **k: _media(1))
     other = [H("bilibili", f"https://www.bilibili.com/video/BVoth{n}", f"小米YU7 实拍{n}",
@@ -159,9 +167,8 @@ def test_keyword_search_only_tops_up_when_carmedia_is_short(monkeypatch):
     lib = Library(subject="小米YU7")
     lib_mod.discover(lib, ["小米汽车"], [])
     third = [s for s in lib.sources if not s.official]
-    assert len(third) == lib_mod.THIRD_PARTY_WITH_OFFICIAL
     assert third[0].platform == "autohome"                  # 车媒在前
-    assert {s.platform for s in third[1:]} == {"bilibili"}  # 关键词只补缺
+    assert sum(1 for s in third if s.platform == "bilibili") == lib_mod.THIRD_PARTY_WITH_OFFICIAL
 
 
 def test_carmedia_off_for_categories_without_switch(monkeypatch):

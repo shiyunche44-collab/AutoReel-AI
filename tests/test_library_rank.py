@@ -145,6 +145,21 @@ def test_prefer_video_keeps_stills_as_fallback(files, photo_first):
                         prefer_video=True)[0].item_id == "still1"
 
 
+def test_fill_avoids_back_to_back_shots_from_same_source(files):
+    """同一条视频源的相邻镜头不连着用:上一刀是源 A,这一刀先换源 B。"""
+    vid, _ = files
+    _pool([
+        _video("a1", vid, 0, 4, source="A", motion=0.4, hero=2, **HD),
+        _video("a2", vid, 4, 8, source="A", motion=0.4, hero=2, **HD),
+        _video("b1", vid, 8, 12, source="B", motion=0.4, hero=1, **HD),
+    ])
+    used: dict[str, int] = {}
+    recent: list[str] = []
+    first = library.fill(SUBJECT, 2.0, used=used, recent=recent)[0]
+    second = library.fill(SUBJECT, 2.0, used=used, recent=recent)[0]
+    assert first.item_id.startswith("a") and second.item_id == "b1"
+
+
 def test_hook_picks_biggest_hero_times_motion(files):
     vid, _ = files
     _pool([

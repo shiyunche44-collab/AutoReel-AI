@@ -49,10 +49,15 @@
     .tower .v em { font-style: italic; color: #8a8a90; margin-left: 14px; font-size: 32px; }
     .src { position: absolute; left: 90px; bottom: 50px; font-size: 20px; color: rgba(255,255,255,0.4); letter-spacing: 0.1em; white-space: nowrap; }
     [data-aspect=portrait] .hd { left: 70px; top: 236px; }
-    [data-aspect=portrait] .panel { right: 50px; top: 1010px; width: 920px; height: 236px; }
-    [data-aspect=portrait] .tower { right: 70px; top: 1272px; width: 880px; gap: 6px; }
-    [data-aspect=portrait] .tower .r { height: 52px; }
-    [data-aspect=portrait] .src { left: 70px; bottom: auto; top: 1500px; }
+    /* portrait: subtitles start at 70% of the height (HF.grid.sub, y 1344); source sits under
+       the scene, panel and a full 3-row tower end above the subtitles */
+    [data-aspect=portrait] .panel { right: 50px; top: 904px; width: 920px; height: 230px; }
+    [data-aspect=portrait] .tower { right: 70px; top: 1158px; width: 880px; gap: 6px; }
+    [data-aspect=portrait] .tower .r { height: 46px; }
+    [data-aspect=portrait] .tower .p { font-size: 30px; }
+    [data-aspect=portrait] .tower .v { font-size: 36px; }
+    [data-aspect=portrait] .tower .v em { font-size: 28px; }
+    [data-aspect=portrait] .src { left: 70px; bottom: auto; top: 862px; font-size: 18px; }
   </style>
 <script>
     const { tl, D, add, items, A, T, S } = HF.boot();
@@ -62,7 +67,7 @@
     add(HF.el("div", "carbon"));
     const lines = add(HF.el("div", "lines")); const rng = HF.rng(3); const ls = [];
     for (let k = 0; k < 22; k++) { const l = HF.el("i"); const w = 200 + rng() * 500;
-      Object.assign(l.style, { top: ((PT ? 440 : 240) + rng() * (PT ? 560 : 700)) + "px", width: w + "px" }); l._x = rng() * 2400; l._v = 1400 + rng() * 1600;
+      Object.assign(l.style, { top: ((PT ? 440 : 240) + rng() * (PT ? 420 : 700)) + "px", width: w + "px" }); l._x = rng() * 2400; l._v = 1400 + rng() * 1600;
       lines.appendChild(l); ls.push(l); }
     HF.drive(tl, (t) => { ls.forEach((l) => { const x = ((l._x - t * l._v) % 2600 + 2600) % 2600 - 700; l.style.transform = `translateX(${x.toFixed(0)}px)`; }); }, 0, S);
     tl.fromTo(lines, { opacity: 0 }, { opacity: 0.8, duration: 0.6 }, 0);
@@ -71,7 +76,7 @@
 
     // ---- 镜头层:场景画面 ----
     const cam = add(HF.el("div", "cam"));
-    const vb = PT ? { x: 90, y: 420, w: 900, h: 560 } : { x: 80, y: 260, w: 900, h: 640 };
+    const vb = PT ? { x: 90, y: 420, w: 900, h: 430 } : { x: 80, y: 260, w: 900, h: 640 };
     cam.style.transformOrigin = `${vb.x + vb.w / 2}px ${vb.y + vb.h / 2}px`;
     const viz = HF.viz.make(scene, vb, items, { glow: 0.6, font: "League Gothic, HYZhongHeiTi, Noto Sans SC, sans-serif" });
     if (viz) cam.appendChild(viz.host);

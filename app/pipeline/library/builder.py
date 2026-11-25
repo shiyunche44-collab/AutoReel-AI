@@ -8,7 +8,7 @@ from typing import Any
 
 from ... import config
 from ...providers import official
-from .ingest import check_logos, ingest_gallery, ingest_source
+from .ingest import check_logos, check_people, ingest_gallery, ingest_source, people_queue
 from .model import (
     CONFIRMED_VIDEO_TARGET,
     EARLY_STOP_SAMPLE,
@@ -102,6 +102,11 @@ def build(subject: str, *, profile: Any = None, brand: str = "",
             n = tag_items(lib, todo, errors, deadline=deadline,
                           enough_seconds=enough_seconds)
             say(f"打标签 {n} 个")
+        # 主持人出镜的段标人车框:竖屏能裁掉人的照样用(剪辑重构阶段 4)
+        crowd = people_queue(lib)
+        if crowd and not _late():
+            n = check_people(lib, crowd, deadline=deadline)
+            say(f"人车框 {n} 段")
     except Exception as exc:  # noqa: BLE001 - 素材池是补充,失败不阻断
         errors.append(f"素材池构建异常:{type(exc).__name__}: {str(exc)[:200]}")
     finally:

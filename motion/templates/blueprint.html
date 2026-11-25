@@ -43,8 +43,11 @@
     .note { position: absolute; left: 110px; bottom: 92px; font-size: 18px; letter-spacing: 0.14em; color: rgba(234,242,255,0.6); white-space: nowrap; }
     [data-aspect=portrait] .hd { left: 90px; top: 236px; }
     [data-aspect=portrait] .stamp { right: 90px; top: 240px; }
-    [data-aspect=portrait] .tb { right: auto; left: 90px; top: 1160px; width: 900px; }
-    [data-aspect=portrait] .note { left: 90px; bottom: auto; top: 1116px; }
+    /* portrait: subtitles start at 70% of the height (HF.grid.sub, y 1344), so the drawing,
+       the note and a full 4-row table all end above it */
+    [data-aspect=portrait] .tb { right: auto; left: 90px; top: 966px; width: 900px; }
+    [data-aspect=portrait] .tb .r > div { padding-top: 10px; padding-bottom: 10px; }
+    [data-aspect=portrait] .note { left: 90px; bottom: auto; top: 930px; }
   </style>
 <script>
     const { tl, D, add, items, A, T, S } = HF.boot();
@@ -73,7 +76,7 @@
 
     // ---- 镜头层:场景线稿 + 十字游标 ----
     const cam = add(HF.el("div", "cam"));
-    const vb = PT ? { x: 110, y: 460, w: 860, h: 640 } : { x: 110, y: 260, w: 1000, h: 620 };
+    const vb = PT ? { x: 110, y: 430, w: 860, h: 470 } : { x: 110, y: 260, w: 1000, h: 620 };
     cam.style.transformOrigin = `${vb.x + vb.w / 2}px ${vb.y + vb.h / 2}px`;
     const vbox = HF.el("div", "vbox"); cam.appendChild(vbox);
     Object.assign(vbox.style, { left: (vb.x - 16) + "px", top: (vb.y - 16) + "px", width: (vb.w + 32) + "px", height: (vb.h + 32) + "px" });

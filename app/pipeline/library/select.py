@@ -41,6 +41,31 @@ _BANNED: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
 _YEAR_RE = re.compile(r"(?<!\d)(20[0-3]\d)(?!\d)")
 
 
+#: 这次取材是给竖屏片的:主持人出镜但裁得掉人的段放行,裁切窗口定死(`portrait_frame`)
+_PORTRAIT: contextvars.ContextVar[bool] = contextvars.ContextVar("portrait_frame", default=False)
+
+
+@contextmanager
+def portrait_frame(on: bool = True):
+    """这段代码里的取材是给竖屏(9:16)片的:标过人车框、有不带人窗口的段(`Item.clean_focus`)
+    不再按主持人出镜拦掉,取出的 Piece 带上 `focus`,竖屏裁切窗口定在那里不平移。"""
+    token = _PORTRAIT.set(bool(on))
+    try:
+        yield
+    finally:
+        _PORTRAIT.reset(token)
+
+
+def _cleared(item: Item) -> bool:
+    """竖屏里这一段的人裁得掉。"""
+    return _PORTRAIT.get() and item.kind == "video" and item.clean_focus >= 0
+
+
+def _lock(item: Item) -> float:
+    """Piece.focus:竖屏裁得掉人的段,窗口定在不带人的位置;其余 -1(跟着车走)。"""
+    return item.clean_focus if _cleared(item) else -1.0
+
+
 @contextmanager
 def banned_materials(keys):
     """这段代码里的取材(fill / long_take)一律跳过这些素材:源地址或素材 id 命中就不取。"""
@@ -93,8 +118,10 @@ def _dirt(item: Item) -> int:
     """画面干净程度:干净 0、角标水印 1、烧录字幕 2。字幕会和成片自己的旁白、
     字幕打架,比角落台标严重得多,所以排最后但不拦。"""
     dirt = {"": 0, "text_overlay": 1, "subtitle": 2}.get(item.problem, 1)
+    if item.subtitled:
+        dirt = max(dirt, 2)
     # 主持人出镜同样抢戏:描述里点名有人在讲解 / 介绍的,按字幕同级处理
-    if _has_host(item):
+    if _has_host(item) and not _cleared(item):
         dirt = max(dirt, 2)
     return dirt
 
@@ -123,6 +150,8 @@ class Piece:
     source_url: str = ""
     platform: str = ""
     license_status: str = ""
+    #: 竖屏裁切窗口定死的中心(占原片宽度,`Item.clean_focus`):窗口外有人,别平移。-1 = 自动
+    focus: float = -1.0
 
 
 def _trace(book: LicenseBook, item: Item) -> dict[str, str]:
@@ -340,7 +369,8 @@ CHOOSE_TOP = 6
 
 def _croppable(item: Item) -> bool:
     """只有烧录字幕、没有主持人的视频段:裁掉底部就是干净画面。"""
-    return item.kind == "video" and item.problem == "subtitle" and not _has_host(item)
+    return (item.kind == "video" and (item.problem == "subtitle" or item.subtitled)
+            and (not _has_host(item) or _cleared(item)))
 
 
 #: 贴旁白的素材优先,但同一簇用到这么多次就不再插队,免得一个特写反复上屏
@@ -425,6 +455,11 @@ def _fill_tier_base(item: Item, used: int) -> int:
 FILL_DUP_BITS = 10
 #: 相邻多样性看最近几刀(跨节拍):这几刀里出现过的簇往后排
 RECENT_PIECES = 6
+#: 一段长视频切成的几块(`_chunk_videos`),全片合计用到这么多次后,剩下的块也算用过:
+#: 同一个镜头切三块连用三次,看着就是重复(L6 竖屏同一块车机屏出现了 6 次)
+SEGMENT_MAX_USES = 2
+#: 同一条视频源全片最多这么多刀,超了往后排(只是排序,池子不够照样用)
+SOURCE_MAX_PIECES = 8
 
 
 def _probe(item: Item) -> str:
@@ -632,7 +667,7 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
         and not is_dark(i) and not _text_slide(i) and not _blackout(i)]
     pool = screen(lib, book.keep(pool, BACKGROUND))
     hosts = _host_sources(lib.items)
-    pool = [i for i in pool if not _hard_bad(i, hosts)]
+    pool = [i for i in pool if not _hard_bad(i, hosts, _PORTRAIT.get())]
     strict = role != "body"
     if strict:
         pool = [i for i in pool if _confirmed(i) and not _third_party(i)]
@@ -652,8 +687,29 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
     for iid, g in group.items():
         members.setdefault(g, []).append(iid)
 
+    # 全片已用计数:按段(块合回原段)、按视频源。每挑一刀前刷新(`tally`)
+    seg_used: dict[str, int] = {}
+    src_used: dict[str, int] = {}
+
+    def tally() -> None:
+        seg_used.clear()
+        src_used.clear()
+        for k, v in used.items():
+            base = base_item_id(k)
+            seg_used[base] = seg_used.get(base, 0) + v
+            it = by_id.get(k) or by_id.get(base)
+            if it is not None and it.kind == "video" and it.source:
+                src_used[it.source] = src_used.get(it.source, 0) + v
+
     def group_used(i: Item) -> int:
-        return sum(used.get(m, 0) for m in members.get(group[i.id], [i.id]))
+        n = sum(used.get(m, 0) for m in members.get(group[i.id], [i.id]))
+        seg = seg_used.get(base_item_id(i.id), 0)
+        return max(n, seg) if seg >= SEGMENT_MAX_USES else n
+
+    def crowded(i: Item) -> bool:
+        return i.kind == "video" and src_used.get(i.source, 0) >= SOURCE_MAX_PIECES
+
+    tally()
 
     # 第三方兜底:没用过的一方素材够铺这一拍,第三方就不进候选
     video_first = looks.current().video_first and not strict
@@ -676,7 +732,8 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
             return 0 if i.kind == "video" else 1
         return 1 if _third_party(i) else 0
 
-    def rank(i: Item, recent_groups: set[str], last_view: str, videos_left: bool) -> tuple:
+    def rank(i: Item, recent_groups: set[str], last_view: str, videos_left: bool,
+             last_source: str = "") -> tuple:
         # 认出是这台车的排在没认出的前面:没认出的常是同品牌别的车型(YU7 池子里
         # 混着 SU7 的赛道活动),背景里出现别的车比画面不对口严重得多
         n = group_used(i)
@@ -694,13 +751,15 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
         # 视频优先:还有没用过的视频时,静图一律排在视频后面(贴旁白也不插队)
         gate = bool(prefer_video) and i.kind == "still" and videos_left
         # 开场:大镜头(hero × motion)排第一,用过的排后(三刀不能是同一个镜头)
-        head = ((gate, stage(i, n), n > 0, -_big(i), not on_topic) if role == "hook"
-                else (gate, not on_topic, stage(i, n)))
+        head = ((gate, stage(i, n), n > 0, crowded(i), -_big(i), not on_topic) if role == "hook"
+                else (gate, not on_topic, stage(i, n), crowded(i)))
         # 码率不够的视频同档里往后排(不降档:AV1 官方片普遍码率低,降档就全让给静图了)
         return head + (
             not _premium(i, n, titled), tier, i.view == "people", _audience(i),
             not on_target(i, titled), i.low_bitrate, _branded_still(i),
-            group[i.id] in recent_groups,
+            group[i.id] in recent_groups or base_item_id(i.id) in recent_groups,
+            # 同一条视频源的相邻镜头不连着用(看着像没剪):换一条源的排前
+            i.kind == "video" and bool(last_source) and i.source == last_source,
             bool(want) and i.view not in want, bool(last_view) and i.view == last_view, n,
             -_hero_of(i), -_bucket(_motion_of(i)), _soft(i),
             _dirt(i), fit, -_desc_overlap(i, detail), _detail_conflict(i, want_detail, vocab),
@@ -712,13 +771,15 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
     clause_plan = _clause_targets(detail, seconds, max_piece)
     while left and covered < seconds - 0.05:
         window = recent[-RECENT_PIECES:]
-        recent_groups = {group.get(r, r) for r in window}
-        last = by_id.get(window[-1]) if window else None
+        recent_groups = {group.get(r, r) for r in window} | {base_item_id(r) for r in window}
+        tally()
+        last = (by_id.get(window[-1]) or by_id.get(window[-1].split("~", 1)[0])) if window else None
         videos_left = bool(prefer_video) and any(
             x.kind == "video" and not group_used(x) for x in left)
         def key(x: Item, g: set[str] = recent_groups,
-                v: str = last.view if last else "", vl: bool = videos_left) -> tuple:
-            return rank(x, g, v, vl)
+                v: str = last.view if last else "", vl: bool = videos_left,
+                src: str = last.source if last and last.kind == "video" else "") -> tuple:
+            return rank(x, g, v, vl, src)
         if choose is not None and not out and len(left) > 1:
             top = sorted(left, key=key)[:CHOOSE_TOP]
             try:
@@ -755,7 +816,8 @@ def fill(subject: str, seconds: float, *, hint: str = "", used: dict[str, int] |
             continue
         out.append(Piece(item_id=i.id, kind=i.kind, path=clean_still(i), start=start, length=round(take, 3),
                          crop_bottom=SUBTITLE_CROP if _croppable(i) else AUDIENCE_CROP if _audience(i) else 0.0,
-                         crop_edge=_crop_edge(i), third_party=_third_party(i), **_trace(book, i)))
+                         crop_edge=_crop_edge(i), third_party=_third_party(i), focus=_lock(i),
+                         **_trace(book, i)))
         used[i.id] = used.get(i.id, 0) + 1
         recent.append(i.id)
         del recent[:-RECENT_PIECES]
@@ -828,7 +890,7 @@ def piece_for(subject: str, picks: Sequence[Mapping[str, Any]], seconds: float, 
             raise ValueError(f"{iid} 不可用(没打标签 / 标了问题 / 文件不在)")
         if not book.keep([item], BACKGROUND) or not screen(lib, [item]):
             raise ValueError(f"{iid} 的授权不允许当背景")
-        if _hard_bad(item, hosts):
+        if _hard_bad(item, hosts, _PORTRAIT.get()):
             raise ValueError(f"{iid} 有主持人出镜或硬伤,不能当背景")
         if plate_dirty(item):
             raise ValueError(f"{iid} 车牌上的别家标识(汽车之家 / 懂车帝)抹不干净,换一张")
@@ -851,7 +913,7 @@ def piece_for(subject: str, picks: Sequence[Mapping[str, Any]], seconds: float, 
                          crop_bottom=SUBTITLE_CROP if _croppable(item)
                          else AUDIENCE_CROP if _audience(item) else 0.0,
                          crop_edge=_crop_edge(item), third_party=_third_party(item),
-                         **_trace(book, item)))
+                         focus=_lock(item), **_trace(book, item)))
         used[item.id] = used.get(item.id, 0) + 1
         recent.append(item.id)
         del recent[:-RECENT_PIECES]
@@ -889,7 +951,7 @@ def long_take(subject: str, seconds: float, *, hint: str = "",
             and not is_dark(i) and not _text_slide(i) and not _blackout(i) and (not want or i.view in want)]
     pool = screen(lib, book.keep(pool, BACKGROUND))
     hosts = _host_sources(lib.items)
-    pool = [i for i in pool if not _hard_bad(i, hosts)]
+    pool = [i for i in pool if not _hard_bad(i, hosts, _PORTRAIT.get())]
     if role != "body":
         pool = [i for i in pool if _confirmed(i) and not _third_party(i)]
     else:
@@ -917,4 +979,4 @@ def long_take(subject: str, seconds: float, *, hint: str = "",
     del recent[:-RECENT_PIECES]
     return Piece(item_id=i.id, kind="video", path=i.path, start=round(start, 3), length=round(take, 3),
                  crop_bottom=SUBTITLE_CROP if _croppable(i) else 0.0, crop_edge=_crop_edge(i),
-                 third_party=_third_party(i), **_trace(book, i))
+                 third_party=_third_party(i), focus=_lock(i), **_trace(book, i))

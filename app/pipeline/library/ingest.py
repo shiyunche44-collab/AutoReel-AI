@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ...providers import clips as clips_mod
 from ...providers import images, official, platform_video
-from .. import logo_detect, media_check, watermark_vlm
+from .. import logo_detect, media_check, person_crop, watermark_vlm
 from . import motion
 from .model import (
     LAUNCH_WINDOWS,
@@ -22,6 +22,8 @@ from .model import (
     Item,
     Library,
     Source,
+    _has_host,
+    _host_sources,
     platform_of,
     profile_of,
     short_id,
@@ -178,12 +180,17 @@ def check_logos(lib: Library, src: Source) -> list[list[float]] | None:
         i.logo_crop = -1.0
         if i.skipped in ("logo_uncroppable", "burned_text"):
             i.skipped = ""
+        i.subtitled = False
     # 静态检测看不见半透明账号名和烧录字;第三方源再让视觉模型复核
     seen = watermark_vlm.scan(_scan_frames(segs)) if not src.official else None
     if seen and seen["frames"]:
         if seen["burned"] >= watermark_vlm.BURNED_RATIO:
             for i in segs:
                 i.skipped = i.skipped or "burned_text"
+        elif seen.get("subtitled", 0.0) + seen["burned"] >= watermark_vlm.BURNED_RATIO:
+            # 只是底部字幕:裁掉底边照样用(`select._croppable`)。逐段打标签会再看一遍
+            for i in segs:
+                i.subtitled = True
         if seen["boxes"]:
             boxes = (boxes or []) + seen["boxes"]
             log.info("水印复核 %s:%s", src.title[:30] or src.url, seen["texts"])
@@ -197,6 +204,43 @@ def check_logos(lib: Library, src: Source) -> list[list[float]] | None:
         if crop is None and not src.official:
             i.skipped = i.skipped or "logo_uncroppable"
     return boxes
+
+
+def people_queue(lib: Library) -> list[Item]:
+    """要标人车框的段:打过标签、能用的第三方视频段,且有主持人出镜或在评测博主的源里
+    (`select._hard_bad` 拦的那类)。没出镜的段竖屏照常跟着车走,不用花这份钱。"""
+    hosts = _host_sources(lib.items)
+    return [i for i in lib.items
+            if i.kind == "video" and i.tagged and i.usable and not i.official
+            and not i.people_checked and Path(i.path).is_file()
+            and (_has_host(i) or i.source in hosts)]
+
+
+def check_people(lib: Library, items: Sequence[Item], *, deadline: float = 0.0) -> int:
+    """给段标人车框(`person_crop.scan`),结果写进 `clean_focus`:竖屏不带人的窗口中心,
+    -1 = 裁不掉。一段抽 `person_crop.SAMPLE_AT` 几帧;一帧都没看成的段不记结论,下次再看。
+    返回标完的段数。"""
+    done = 0
+    folder = lib.dir / "people"
+    for i in items:
+        if deadline and time.monotonic() > deadline:
+            break
+        frames = []
+        for k, at in enumerate(person_crop.SAMPLE_AT):
+            got = extract_frame(i.path, i.start + i.length * at, folder / f"{i.id}_{k}.jpg")
+            if got is not None:
+                frames.append(got)
+        if not frames:
+            continue
+        ar = i.width / i.height if i.width and i.height else 16 / 9
+        focus = person_crop.scan(frames, ar)
+        lib.vlm_calls += len(frames)
+        if focus is None:
+            continue
+        i.clean_focus = focus
+        i.people_checked = True
+        done += 1
+    return done
 
 
 def ingest_gallery(lib: Library, errors: list[str], *,

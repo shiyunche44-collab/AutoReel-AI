@@ -14,6 +14,7 @@ import hashlib
 import random
 import re
 import time
+from collections.abc import Iterable
 from typing import Any
 
 from .. import config, db
@@ -23,10 +24,15 @@ from . import Skip, TeamError, scout
 
 #: 离发布不到这么多小时的空档不排了(来不及出片 + 审核)
 MIN_PREP_HOURS = 8
-#: 这些状态的选题算近期做过/排着(冷却去重用)
+#: 这些状态的选题算做过/排着(种子题去重用:做过的题永远不重复)
 HOLDING = ("proposed", "approved", "producing", "review", "scheduled", "published")
 #: 这些状态的选题占着未来的发布空档(已提前发布的不再占未来空档,避免断更)
 SLOT_HOLDING = ("proposed", "approved", "producing", "review", "scheduled")
+#: 排期时刻和真正发出去的时刻能差几天(审片顺延 / 提前发,实测差过 6 天)。
+#: 按排期查「冷却期里发过的选题」时多往前看这么久,再按发布时刻精确筛
+PUBLISH_DRIFT_DAYS = 14
+#: 这些状态的发布记录算这天有片(失败的没发出去,不占空档)
+_PUB_OUT = ("pending", "uploading", "submitted", "published")
 
 
 def _norm(text: str) -> str:
@@ -61,13 +67,50 @@ def slot_times(now: dt.datetime, days: int, per_day: int, times: tuple[str, ...]
     return sorted(out)
 
 
-def open_slots(slots: list[float], items: list[dict[str, Any]]) -> list[float]:
+def open_slots(slots: list[float], items: list[dict[str, Any]],
+               outside: Iterable[float] = ()) -> list[float]:
+    """还空着的发布时刻。`outside`:不占选题空档的发布(`outside_publications`)的时刻,
+    每条占掉同一天里离它最近的一个空档 —— 那天已经有片,再排一条就撞档。"""
     taken = {round(i["slot_at"]) for i in items if i["status"] in SLOT_HOLDING}
-    return [s for s in slots if round(s) not in taken]
+    free = [s for s in slots if round(s) not in taken]
+    for at in sorted(outside):
+        day = dt.date.fromtimestamp(at)
+        same = [s for s in free if dt.date.fromtimestamp(s) == day]
+        if same:
+            free.remove(min(same, key=lambda s: abs(s - at)))
+    return free
+
+
+def outside_publications(category: str, since: float, until: float) -> list[float]:
+    """[since, until] 里不占选题空档的主片发布时刻(每个项目算一次,取最早一条)。
+
+    会话里做的片用 `ops publish` 直接发,选题单上没有它;主编只看选题单的话会把那天
+    当空档再排一条(2026-11-26 两次撞上 L6 就是这样)。项目的选题还占着空档的
+    (`SLOT_HOLDING`)不算,否则一条片扣两个空档;分发官的衍生品(笔记 / 切片)
+    和发失败的也不算。"""
+    from .repurpose import is_main
+
+    holding = {i["project_id"] for i in db.list_plan_items(category, statuses=SLOT_HOLDING,
+                                                           limit=500) if i.get("project_id")}
+    first: dict[str, float] = {}
+    for p in db.list_publications(limit=500):
+        if not is_main(p) or p.get("state") not in _PUB_OUT or p["project_id"] in holding:
+            continue
+        at = float(p.get("published_at") or p.get("scheduled_at") or p["created_at"])
+        if not since <= at <= until:
+            continue
+        project = db.get_project(p["project_id"])
+        if project is None or project.get("category") != category:
+            continue
+        first[p["project_id"]] = min(at, first.get(p["project_id"], at))
+    return sorted(first.values())
 
 
 def cooled_subjects(category: str, now: float, days: int) -> set[str]:
-    """冷却期内不能再排的车型:近期做过的项目 + 已排着的选题。"""
+    """冷却期内不能再排的车型:近期做过的项目 + 还排着的选题 + 冷却期内发过的选题。
+
+    已发布的选题按发布时刻(`publish_at`,没有就用排期)算,过了冷却期就放出来;
+    不然发过一次的车永远排不上(蔚来ES8 10-27 发完,到 11-25 还在冷却里)。"""
     since = now - days * 86400
     out: set[str] = set()
     for p in db.list_projects(limit=300):
@@ -75,7 +118,11 @@ def cooled_subjects(category: str, now: float, days: int) -> set[str]:
                 and p.get("state") != "CANCELLED" and p.get("theme") != TIPS_THEME:
             out.add(_norm(p.get("subject")))
             out.update(_norm(s.get("name")) for s in db.project_subjects(p))
-    for item in db.list_plan_items(category, statuses=HOLDING, limit=500):
+    items = db.list_plan_items(category, statuses=SLOT_HOLDING, limit=500)
+    items += [i for i in db.list_plan_items(category, statuses=("published",),
+                                            since=since - PUBLISH_DRIFT_DAYS * 86400, limit=500)
+              if float(i.get("publish_at") or i["slot_at"]) >= since]
+    for item in items:
         if item.get("theme") == TIPS_THEME:  # 常识片的车只是举例,不占这台车的冷却期
             continue
         out.add(_norm(item["subject"]))
@@ -603,7 +650,11 @@ def run(category: str | None = None, *, llm: Any = None,
     auto_ok = auto_approve_open(category, now.timestamp())
     window = slot_times(now, config.TEAM_PLAN_DAYS, config.TEAM_DAILY_SLOTS, config.TEAM_SLOT_TIMES)
     planned = db.list_plan_items(category, since=now.timestamp(), limit=500)
-    empty = open_slots(window, planned)
+    today = dt.datetime.combine(now.date(), dt.time())  # 今天早些时候发的也算今天有片
+    outside = outside_publications(
+        category, today.timestamp(),
+        (today + dt.timedelta(days=config.TEAM_PLAN_DAYS + 1)).timestamp())
+    empty = open_slots(window, planned, outside)
     focus = focus_theme(profile)
     tips_made = seg_made = mech_made = 0
     if not focus:

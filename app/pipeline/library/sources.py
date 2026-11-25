@@ -127,11 +127,24 @@ def discover(lib: Library, aliases: Sequence[str], errors: list[str], *,
     other_cap = max_sources if separate else max(0, max_sources - n_official)
     if n_official >= OFFICIAL_ENOUGH_SOURCES:
         other_cap = min(other_cap, THIRD_PARTY_WITH_OFFICIAL)
-    # 第三方名额先给车媒,补不满才去平台关键词搜
+    # 车媒车系视频单独计数(剪辑重构阶段 4:视频当主力):原生 1080p、多是实拍,
+    # 不和官方号 / 关键词搜索抢名额 —— 官方号收满了它也要进池
+    n_media = sum(1 for s in lib.sources if carmedia_video.is_carmedia(s.url))
+    media_cap = min(MAX_CARMEDIA_SOURCES, max(1, max_sources))
     have = {s.url for s in lib.sources}
-    fresh_media = [h for h in media_ranked if normalise_url(h.url) not in have]
-    third: list[platform_video.PlatformHit] = list(fresh_media)
-    if n_other + len(fresh_media) < other_cap:
+    for h in media_ranked:
+        if n_media >= media_cap:
+            break
+        if normalise_url(h.url) in have:
+            continue
+        got = lib.add_source(_source_of(h))
+        n_media += got
+        added += got
+    # 第三方名额(不含车媒)补不满才去平台关键词搜
+    n_other = sum(1 for s in lib.sources if s.added_by == "auto" and not s.official
+                  and not carmedia_video.is_carmedia(s.url))
+    third: list[platform_video.PlatformHit] = []
+    if n_other < other_cap:
         third += keyword_hits(subject, en, aliases, vocab, errors)
     for h in third:
         if n_other >= other_cap:

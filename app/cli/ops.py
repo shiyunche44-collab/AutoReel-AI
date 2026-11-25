@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import shutil
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -138,16 +140,40 @@ def pick_packaging(args: argparse.Namespace) -> dict[str, Any]:
 
 def publish(args: argparse.Namespace) -> dict[str, Any]:
     """给每个账号建一条发布任务(worker 的发布服务去传)。**只在用户点头后跑。**"""
+    from ..publish import accounts as accounts_mod
     from ..publish import service as publish_service
 
     _need_project(args.project)
     if not args.accounts:
         raise OpsRejected("没有选账号(--account 可多次)")
+    at = _publish_at(args.at)
+    title = (args.title or "").strip()
+    overrides: dict[str, dict[str, Any]] = {}
+    if title:
+        for aid in args.accounts:
+            acc = accounts_mod.get_account(aid)
+            if acc:
+                overrides[acc.platform] = {"title": title}
     try:
-        return publish_service.enqueue(args.project, account_ids=list(args.accounts),
-                                       force=args.force)
+        out = publish_service.enqueue(args.project, account_ids=list(args.accounts),
+                                      overrides=overrides, force=args.force,
+                                      scheduled_at=at)
     except ValueError as exc:
         raise OpsRejected(str(exc)) from exc
+    return {**out, "scheduled_at": at}
+
+
+def _publish_at(text: str) -> float | None:
+    """'2026-11-25 18:30' → epoch 秒(本地时间);空 → None(马上传)。过去的时刻拒掉。"""
+    if not text:
+        return None
+    try:
+        at = dt.datetime.strptime(text.strip(), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError as exc:
+        raise OpsRejected("--at 写成 YYYY-MM-DD HH:MM") from exc
+    if at < time.time():
+        raise OpsRejected(f"--at 已经过了:{text}(要马上发就别带 --at)")
+    return at
 
 
 def publish_retry(args: argparse.Namespace) -> dict[str, Any]:
@@ -263,6 +289,8 @@ def register(parent: Any, add: Callable[..., argparse.ArgumentParser]) -> None:
     pb = pid(add("publish", publish, "建发布任务(用户同意后)", parent))
     pb.add_argument("--account", dest="accounts", action="append", default=[])
     pb.add_argument("--force", action="store_true", help="已发过的也再发")
+    pb.add_argument("--title", default="", help="换掉包装里选定的标题")
+    pb.add_argument("--at", default="", help="发布时刻 YYYY-MM-DD HH:MM,空 = 马上传")
     add("publish-retry", publish_retry, "重试失败的发布", parent).add_argument("pub_id")
     add("accounts", accounts, "列发布账号", parent).add_argument("--platform", default="")
     add("account-check", account_check, "账号连通性自检", parent).add_argument("account_id")

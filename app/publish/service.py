@@ -150,8 +150,11 @@ def forbidden_hits(text: str, category: str, theme: str = "") -> list[str]:
 # --------------------------------------------------------------------------
 def enqueue(project_id: str, *, account_ids: list[str],
             overrides: dict[str, dict[str, Any]] | None = None,
-            force: bool = False) -> dict[str, list[Any]]:
+            force: bool = False,
+            scheduled_at: float | None = None) -> dict[str, list[Any]]:
     """为每个账号建一条发布任务,画幅就是**项目的画幅**。已发过的默认跳过(幂等)。
+
+    `scheduled_at`(epoch 秒)建任务时就写进去,worker 到点才传;None = 马上传。
 
     平台推荐的画幅与项目不一致时(竖屏项目发 B站 / YouTube,横屏项目发抖音)
     照发,但在 `warnings` 里提示一句 —— 画幅是建项目时选的,这里不替用户改。
@@ -198,7 +201,9 @@ def enqueue(project_id: str, *, account_ids: list[str],
                                       tags=json.dumps(tags, ensure_ascii=False),
                                       variant=_variant_json(choice),
                                       remote_id="", remote_url="", upload_id="",
-                                      published_at=None)
+                                      published_at=None,
+                                      **({"scheduled_at": scheduled_at}
+                                         if scheduled_at is not None else {}))
                 row = db.get_publication(existing["id"])
             else:
                 from ..models import new_id
@@ -211,7 +216,8 @@ def enqueue(project_id: str, *, account_ids: list[str],
                     "artifact": artifact_name(aspect), "title": title,
                     "description": description, "tags": json.dumps(tags, ensure_ascii=False),
                     "variant": _variant_json(choice),
-                    "state": PENDING, "created_at": now, "updated_at": now,
+                    "state": PENDING, "scheduled_at": scheduled_at,
+                    "created_at": now, "updated_at": now,
                 })
                 row = db.get_publication(pub_id)
             assert row is not None

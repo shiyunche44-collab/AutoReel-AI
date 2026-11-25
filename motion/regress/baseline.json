@@ -118,32 +118,32 @@
       "5.6": "dca6bea3e582de72943881166bbfd14dacaf0f4712866e021c5cf577ad84efc5"
     },
     "cinema:v": {
-      "1.2": "cf98486b821127933272b5f16867db98bfd50fabcf73c0d5dd7bc3e9fb916ab1",
-      "5.6": "56c3888faae3807973cd434f1f2d8df9483c3bd2708a0b692eb5dca604a2e10e"
+      "1.2": "eee34b6df93c255ea8d99664bfcfc6dfcbcd277d25351732e321bcbf2cb3391e",
+      "5.6": "006b3dbcbfdd6d1d4181e628c9a7dbb7fea2c06ae689ab91141d6bd7ea240fc4"
     },
     "blueprint": {
       "1.2": "7758c19f2b2f4d7170190b554e59aefced1cb389ef7878c594f5a48bf37b23c6",
       "5.6": "86b4795f4b183fa78a85ecf41d0d4698d4afe03ff987b9f9d086dde8e6a21b82"
     },
     "blueprint:v": {
-      "1.2": "fe14e124f477a19b76ae1dd069ea942ec275a9256a2421e6c3ab9ec43f9a6fea",
-      "5.6": "30af49272d6a9915cd6493c0aa868d6b08e2d2902222eb1ab3f05ed5fa965994"
+      "1.2": "e2392865bad925820afb0484c01b8232217781ca671ba61f80c1140edc7f33ba",
+      "5.6": "1b765bcbcde6cea52c3ee470fb5cd76a40bd49737e16bddfa7f0baf44a927bf2"
     },
     "racing": {
       "1.2": "da4aaa00697a442913bfe58b61247b613eea26e211894ece439b6d6e131fe6d6",
       "5.6": "e3fccf77d3d15035874c761fba4a5d494d46a13e59f019935226e0b204412e96"
     },
     "racing:v": {
-      "1.2": "a4f7140431d67bc0dcc2c4e539df88ee7820a822418d4063f4cbd4ffe53d89c8",
-      "5.6": "027792001c8b99482e72d4e6616bd9a56947ea1dfd87389aff7fe6aa6bfc4ad0"
+      "1.2": "2d3385a5576b2ea51746d8446fd084654be65ef99c397401ea209e77f6d0c761",
+      "5.6": "3ab0c9a8f5a717d71df57c0ab4b829fdd54ba67a4006130b28b7836422011b98"
     },
     "editorial": {
       "1.2": "c9a37ebc06f75a47f6b952e6f709dd2d39999084a2dc0795d347dcdda38ab1fa",
       "5.6": "683c0ff8ed49bbd6e610040f6fb71afb8ef3111aa7afcebf13a3e740f621dc72"
     },
     "editorial:v": {
-      "1.2": "535ff09a1ee8cd80aeb116394a63ee0e12262684d9b7c6a0be03aca764a27433",
-      "5.6": "20c14ec8852fade46a12c5529cf21fab18aa0d62cd1ed43afdfd77ebc4dd3363"
+      "1.2": "f1b1d5452850731e95e73ee81f6415b53b81bf64aad4e33264c12922bcaa238a",
+      "5.6": "eb1ebc2694308ae42d88a1d52672002210d2d9cf48f74f737a934f5867d6d7e8"
     }
   }
 }

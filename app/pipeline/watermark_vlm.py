@@ -20,6 +20,9 @@ SAMPLE = 8
 MIN_HITS = 2
 #: 烧录字(画面中间的解说 / 标题条)出现在这么多成的帧里,整个源不要(0.25 时中文实拍源几乎全被拦,太严)
 BURNED_RATIO = 0.6
+#: 烧录字的框顶边低于这条线(占画高的比例)算底部字幕:裁掉底边就干净,不算整源的烧录字
+#: (车媒实拍几乎每帧都有底部字幕,1080p / 4K,是视频池的主力。剪辑重构阶段 4)
+SUBTITLE_TOP = 0.72
 #: 框的外扩余量(视觉模型给的框偏紧、偏移)
 PAD = 0.03
 
@@ -64,13 +67,14 @@ def _union(boxes: Sequence[Sequence[float]]) -> list[float]:
 
 
 def scan(frames: Sequence[str | Path], timeout: float = 90.0) -> dict:
-    """看一个源的若干帧。返回 {"boxes": [水印框…], "burned": 带烧录字的帧占比, "texts": […], "frames": N}。
+    """看一个源的若干帧。返回 {"boxes": [水印框…], "burned": 带烧录字的帧占比, "subtitled": 带底部字幕的帧占比,
+    "texts": […], "frames": N}。底部字幕(框顶边在 `SUBTITLE_TOP` 以下)不算进 burned。
     某一帧调用失败就跳过那一帧;全失败 → frames=0,调用方当"没结论"。"""
     from ..providers import direct
 
     boxes: list[list[float]] = []
     texts: list[str] = []
-    burned = looked = 0
+    burned = subtitled = looked = 0
     for f in list(frames)[:SAMPLE]:
         try:
             uri = direct.image_data_uri(Path(f).read_bytes())
@@ -79,15 +83,19 @@ def scan(frames: Sequence[str | Path], timeout: float = 90.0) -> dict:
             log.warning("水印复核:%s 失败:%s", Path(f).name, exc)
             continue
         looked += 1
-        if any(i["kind"] == "burned_text" for i in items):
+        text = [i for i in items if i["kind"] == "burned_text"]
+        if any(i["box"][1] < SUBTITLE_TOP for i in text):
             burned += 1
+        elif text:
+            subtitled += 1
         for i in items:
             if i["kind"] == "watermark":
                 boxes.append(i["box"])
                 texts.append(i["text"])
     if looked == 0:
-        return {"boxes": [], "burned": 0.0, "texts": [], "frames": 0}
-    return {"boxes": _cluster(boxes), "burned": burned / looked, "texts": sorted(set(texts)),
+        return {"boxes": [], "burned": 0.0, "subtitled": 0.0, "texts": [], "frames": 0}
+    return {"boxes": _cluster(boxes), "burned": burned / looked, "subtitled": subtitled / looked,
+            "texts": sorted(set(texts)),
             "frames": looked}
 
 

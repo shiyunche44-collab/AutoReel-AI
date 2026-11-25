@@ -117,9 +117,9 @@ MAX_SITE_SOURCES = 4
 #: 官方源到这个数后,第三方源最多再收几个(只当补位)
 OFFICIAL_ENOUGH_SOURCES = 4
 THIRD_PARTY_WITH_OFFICIAL = 3
-#: 车媒(汽车之家 / 易车)车系视频每个站最多取几条候选。它们占第三方名额,
-#: 排在平台关键词搜索之前;车媒补不满第三方名额时才去关键词搜
-MAX_CARMEDIA_SOURCES = 4
+#: 车媒(汽车之家 / 懂车帝 / 易车)车系视频最多收几个源。单独计数,不占官方号和
+#: 第三方关键词搜索的名额(横评的轻量池按 `max_sources` 封顶)
+MAX_CARMEDIA_SOURCES = 6
 #: 「确认是这台车」的视频秒数低于它,不等满 7 天就重新找源(每次至少隔这么久)
 CONFIRMED_VIDEO_TARGET = 180.0
 REDISCOVER_THIN_SECONDS = 6 * 3600
@@ -245,6 +245,14 @@ class Item:
     sharp: float = -1.0
     #: 按所在源检测到的角标,当背景时四边要收的比例(同 Piece.crop_edge);-1 = 没检测过
     logo_crop: float = -1.0
+    #: 所在源大多数帧底部有烧录字幕(水印复核判的,`watermark_vlm.SUBTITLE_TOP`):当背景时裁掉底边。
+    #: 单独存,逐段打标签会改写 `problem`
+    subtitled: bool = False
+    #: 竖屏不带人的裁切窗口中心(占原片宽度,`person_crop.safe_focus`);-1 = 裁不掉人 / 没看过。
+    #: 有它的段竖屏照样能用主持人出镜的镜头,窗口定死在这里(`select._hard_bad`)
+    clean_focus: float = -1.0
+    #: 跑过人车框(`ingest.check_people`)
+    people_checked: bool = False
     #: 第三方段和某条官方段是同一画面时,那条官方段的 id(见 mark_official_duplicates)
     dup_of: str = ""
     #: 来自发布会回放源:舞台大屏 / PPT 页被视觉模型判成 poster,但正是回放要的画面
@@ -636,9 +644,11 @@ def _host_sources(items: Sequence[Item]) -> set[str]:
     return {s for s, n in total.items() if s and hosts[s] / n >= HOST_SOURCE_RATIO}
 
 
-def _hard_bad(item: Item, host_sources: set[str] = frozenset()) -> bool:
+def _hard_bad(item: Item, host_sources: set[str] = frozenset(), portrait: bool = False) -> bool:
     """背景里宁可不用的素材:主持人出镜(裁不掉,和旁白打架)、评测博主视频里的段,
-    或第三方的角标水印(别家账号的台标,发出去等于挂别人的名)。官方来源的角标不算。"""
-    if _has_host(item) or (item.kind == "video" and item.source in host_sources):
+    或第三方的角标水印(别家账号的台标,发出去等于挂别人的名)。官方来源的角标不算。
+    `portrait`:竖屏只留中间约 1/3 宽,标过人车框、有不带人的窗口(`clean_focus`)的段不算出镜。"""
+    host = _has_host(item) or (item.kind == "video" and item.source in host_sources)
+    if host and not (portrait and item.kind == "video" and item.clean_focus >= 0):
         return True
     return item.kind == "video" and item.problem == "text_overlay" and not item.official

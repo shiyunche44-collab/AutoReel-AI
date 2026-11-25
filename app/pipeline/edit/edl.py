@@ -96,6 +96,9 @@ class Clip:
     platform: str = ""
     license_status: str = ""
     third_party: bool = False
+    #: 竖屏裁切窗口定死的中心(占原片宽度):窗口外有主持人,不平移、不按画面重算(`person_crop`)。
+    #: -1 = 自动(`reframe.plan`)
+    lock: float = -1.0
 
 
 @dataclass
@@ -742,7 +745,8 @@ def build_timeline(specs: Sequence[Any], cues: Sequence[Any], *, size: tuple[int
                                 source_url=str(p.get("source_url") or ""),
                                 platform=str(p.get("platform") or ""),
                                 license_status=str(p.get("license_status") or ""),
-                                third_party=bool(p.get("third_party")))
+                                third_party=bool(p.get("third_party")),
+                                lock=float(p.get("focus") if p.get("focus") is not None else -1))
                 tl.clips.append(clip)
                 cursor += d
                 if rest:

@@ -36,6 +36,11 @@
 pipeline/edit/edl.py      build_timeline():纯函数
   - 实拍按 `Pacing` 的快慢节奏下刀,目标附近有分句开口就落在开口上;同章同视角的拍连起来下长镜头
   - 每刀把"这一刀念到的半句"交给 pick() 取材 → library.fill(detail=半句)
+  - 取材视频优先;同一条视频源的相邻镜头不连着用。素材池里车媒(汽车之家 / 懂车帝 / 易车)
+    车系视频单独计名额(`MAX_CARMEDIA_SOURCES`),官方号收满了也进池(剪辑重构阶段 4)
+  - 竖屏把人裁出去:主持人出镜的段建池时标人车框(`ingest.check_people` → `person_crop`),
+    算出只框住车、不带人的 9:16 窗口存进 `Item.clean_focus`。竖屏取材(`library.portrait_frame`)
+    放行这类段,`Clip.lock` 把裁切窗口定死在那里(`render._lock`,不平移、不模糊铺底);横屏照旧拦
   - 开头 3 秒钩子:每刀约 1.5–2.5s + 大标题(首刀硬切)
   - 刀口按内容:带数字的分句(重音)优先下刀,其次分句开口,`Pacing.rhythm` 只给目标刀长
   - 转场:章内一律硬切(含进出动画),只有换章 whip

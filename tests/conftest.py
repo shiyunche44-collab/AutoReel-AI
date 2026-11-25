@@ -42,6 +42,8 @@ def _isolated_audio_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "TEAM_FOCUS_OPENING", "")
     monkeypatch.setattr(config, "TEAM_FOCUS_DURATION", 0)
     monkeypatch.setattr(config, "TEAM_LANDSCAPE_WEEKDAYS", ())
+    # 涨粉目标的起算日也来自 .env(聚焦期填了 2026-11-25),填了会把测试造的作品筛掉
+    monkeypatch.setattr(config, "TEAM_GOAL_SINCE", "")
     monkeypatch.setattr(config, "TEAM_WEEK_PLAN",
                         ("model", "band", "model", "topic", "model", "band", "topic"))
 

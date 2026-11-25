@@ -534,6 +534,53 @@ def test_edit_commands_need_gate_b_timeline(store, monkeypatch, capsys, tmp_path
     assert code == cli.OK and out["edit"] is None and out["state"] == str(State.GATE_A)
 
 
+def test_review_qa_checks_the_newer_of_output_and_preview(store, monkeypatch, capsys):
+    """出片后 `review --qa` 要查成片;曾经固定查预览，拿到的是旧预览的结论。"""
+    import os
+    import subprocess
+    from types import SimpleNamespace
+
+    from app.pipeline.edit import preview as edit_preview
+
+    pid = "p_qa"
+    db.create_project({
+        "id": pid, "title": "t", "subject": "车", "category": "auto_long", "theme": "buyguide",
+        "angle": "", "subjects": [], "duration": 90, "shot_count": 1, "narration_mode": "tts",
+        "state": "DONE", "state_reason": None, "quota_budget": 40.0, "spent_cost": 0.0,
+        "est_cost": 1.0, "created_at": 1.0, "updated_at": 1.0,
+    })
+    seen: list[str] = []
+
+    def fake_run(cmd, **kw):
+        seen.append(cmd[cmd.index("--artifact") + 1])
+        return SimpleNamespace(returncode=0, stdout="ok\n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    code, out = _run(capsys, "review", pid, "--qa")
+    assert code == cli.REJECTED and seen == []
+
+    preview = edit_preview.path(pid)
+    preview.parent.mkdir(parents=True, exist_ok=True)
+    preview.write_bytes(b"p")
+    os.utime(preview, (100, 100))
+    code, out = _run(capsys, "review", pid, "--qa")
+    assert code == cli.OK and out["qa"]["video"] == preview.name
+    code, out = _run(capsys, "review", pid, "--qa", "--qa-on", "output")
+    assert code == cli.REJECTED
+
+    output = preview.parent / "output.mp4"
+    output.write_bytes(b"o")
+    os.utime(output, (200, 200))  # recompose 之后:成片比预览新
+    code, out = _run(capsys, "review", pid, "--qa")
+    assert out["qa"]["video"] == "output.mp4"
+    code, out = _run(capsys, "review", pid, "--qa", "--qa-on", "preview")
+    assert out["qa"]["video"] == preview.name
+    os.utime(preview, (300, 300))  # 回到门禁 B 重出了预览
+    code, out = _run(capsys, "review", pid, "--qa")
+    assert out["qa"]["video"] == preview.name
+    assert seen == [preview.name, "output.mp4", preview.name, preview.name]
+
+
 def test_compose_never_gets_a_text_llm():
     """剪辑取材不拿文字模型(否则 COMPOSING 会逐刀抛 NeedsClaude);要换刀由 Claude 在门禁 B 钉选。"""
     import inspect

@@ -109,6 +109,24 @@ def test_open_slots_ignore_rejected():
     assert open_slots([100.0, 200.0, 300.0], items) == [200.0, 300.0]
 
 
+def _nov(day: int, h: int = 18, m: int = 30) -> float:
+    return dt.datetime(2026, 11, day, h, m).timestamp()
+
+
+def test_open_slots_outside_publication_takes_its_day():
+    from app.team.editor import open_slots
+
+    slots = [_nov(26), _nov(27), _nov(28)]
+    # 11-26 18:30 有 ops 直接发的片;11-27 中午发的也占当天;11-30 不在窗口里,不影响
+    assert open_slots(slots, [], [_nov(26), _nov(27, 12, 0), _nov(30)]) == [_nov(28)]
+    # 那天的空档已被选题占着:不去扣别的天
+    items = [{"slot_at": _nov(28), "status": "approved"}]
+    assert open_slots(slots, items, [_nov(28, 20, 0)]) == [_nov(26), _nov(27)]
+    # 一天两个空档:一条片只扣离它最近的一个
+    two = [_nov(26), _nov(26, 19, 30)]
+    assert open_slots(two, [], [_nov(26, 19, 20)]) == [_nov(26)]
+
+
 def test_rank_ideas_cooldown_and_boost():
     from app.pipeline.topics import TopicIdea
     from app.team.editor import rank_ideas
@@ -190,6 +208,88 @@ def test_editor_auto_approves_when_enabled(fresh_db, monkeypatch):
     items = fresh_db.list_plan_items("auto_long")
     assert len(items) == 1 and items[0]["status"] == "approved"
     assert "自动批准 1 条" in summary
+
+
+def _done_project(db, pid, subject="小鹏P7", category="auto_long"):
+    now = time.time()
+    db.create_project({"id": pid, "title": "t", "subject": subject, "category": category,
+                       "theme": "buyguide", "duration": 120, "shot_count": 0,
+                       "narration_mode": "tts", "state": "DONE", "state_reason": None,
+                       "quota_budget": 40, "spent_cost": 0, "est_cost": 0,
+                       "created_at": now, "updated_at": now})
+
+
+def _pub(db, pub_id, project_id, at, **kw):
+    db.create_publication({"id": pub_id, "project_id": project_id, "account_id": "acc1",
+                           "platform": "douyin", "scheduled_at": at, **kw})
+
+
+def test_outside_publications_count_unplanned_main_pieces_once(fresh_db):
+    from app.team import editor
+
+    at = _nov(26)
+    for pid in ("p_ops", "p_plan", "p_gone", "p_fail", "p_other"):
+        _done_project(fresh_db, pid, category="other" if pid == "p_other" else "auto_long")
+    # 选题还排着的项目:空档已由选题占着,发布记录不再扣一次
+    fresh_db.create_plan_item({"id": "pl_hold", "category": "auto_long", "slot_at": at,
+                               "subject": "x", "theme": "buyguide", "status": "scheduled",
+                               "project_id": "p_plan"})
+    # 选题已作废、人又手动发了:选题不占空档了,这条发布要算
+    fresh_db.create_plan_item({"id": "pl_gone", "category": "auto_long", "slot_at": _nov(20),
+                               "subject": "y", "theme": "buyguide", "status": "abandoned",
+                               "project_id": "p_gone"})
+    _pub(fresh_db, "a", "p_ops", at)
+    _pub(fresh_db, "a2", "p_ops", at + 3600, account_id="acc2")  # 同项目第二个账号:只算一次
+    _pub(fresh_db, "a3", "p_ops", at + 86400, piece="note")      # 衍生品不算
+    _pub(fresh_db, "b", "p_plan", at)
+    _pub(fresh_db, "c", "p_gone", _nov(27))
+    _pub(fresh_db, "d", "p_fail", _nov(28), state="failed")
+    _pub(fresh_db, "e", "p_other", _nov(28))
+    _pub(fresh_db, "f", "p_ops", _nov(29), aspect="9:16")        # 窗口外
+    assert editor.outside_publications("auto_long", _nov(25, 0, 0), _nov(29, 0, 0)) == [
+        at, _nov(27)]
+
+
+def test_editor_skips_day_with_ops_publication(fresh_db, monkeypatch):
+    """会话里 `ops publish` 排了 10-25 的片(选题单上没有):主编不再往 10-25 排。"""
+    from app import config
+    from app.categories import load_profile
+    from app.team import editor
+
+    monkeypatch.setattr(config, "TEAM_PLAN_DAYS", 3)
+    monkeypatch.setattr(config, "TEAM_DAILY_SLOTS", 1)
+    _seed_trends(fresh_db)
+    _done_project(fresh_db, "p_ops")
+    _pub(fresh_db, "pub_ops", "p_ops", dt.datetime(2026, 10, 25, 18, 30).timestamp())
+    theme = load_profile("auto_long").default_theme
+    llm = FakeLLM([
+        {"subject": "小米YU7", "angle": "月销 3 万背后", "theme": theme, "heat": 4},
+        {"subject": "理想i8", "angle": "理想纯电 SUV 值不值", "theme": theme, "heat": 3},
+    ])
+    editor.run("auto_long", llm=llm, now=dt.datetime(2026, 10, 24, 6, 0))
+    days = [dt.date.fromtimestamp(i["slot_at"]) for i in fresh_db.list_plan_items("auto_long")]
+    assert days == [dt.date(2026, 10, 24), dt.date(2026, 10, 26)]
+
+
+def test_cooled_subjects_release_published_after_cooldown(fresh_db):
+    """发过的选题按发布时刻算冷却,过了就放出来;还排着的不管多远都冷却。"""
+    from app.team import editor
+
+    now, day = _nov(25, 9, 0), 86400.0
+    rows = [  # (id, 车, 状态, 排期, 发布时刻)
+        ("pl_es8", "蔚来ES8", "published", now - 30 * day, now - 30 * day),   # 早发完了:放出来
+        ("pl_i6", "理想i6", "published", now - 16 * day, now - 12 * day),     # 顺延到 12 天前才发:冷却
+        ("pl_yu7", "小米YU7", "published", now - 10 * day, now - 16 * day),   # 提前到 16 天前发了:放出来
+        ("pl_my", "特斯拉Model Y", "published", now - 5 * day, None),         # 没记发布时刻:按排期
+        ("pl_s07", "深蓝S07", "approved", now + 30 * day, None),              # 还排着:冷却
+    ]
+    for pid, car, status, slot, published in rows:
+        fresh_db.create_plan_item({"id": pid, "category": "auto_long", "slot_at": slot,
+                                   "subject": car, "theme": "buyguide", "status": status})
+        if published is not None:
+            fresh_db.update_plan_item(pid, publish_at=published)
+    got = editor.cooled_subjects("auto_long", now, 14)
+    assert got == {editor._norm(c) for c in ("理想i6", "特斯拉Model Y", "深蓝S07")}
 
 
 # --------------------------------------------------------------------------

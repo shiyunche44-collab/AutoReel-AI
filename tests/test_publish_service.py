@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 
 import pytest
@@ -117,6 +118,43 @@ def test_enqueue_ignores_unknown_account(env, monkeypatch):
     _install(monkeypatch, FakeAdapter())
     out = service.enqueue("p_1", account_ids=["acc_nope"])
     assert out["created"] == []
+
+
+def test_enqueue_writes_scheduled_at_on_create_and_force(env, monkeypatch):
+    """定时写在建任务那一下:worker 不会先把它当成「现在发」传掉。"""
+    _install(monkeypatch, FakeAdapter())
+    service.enqueue("p_1", account_ids=["acc_1"], scheduled_at=2_000_000_000.0)
+    row = db.list_publications(project_id="p_1")[0]
+    assert row["scheduled_at"] == 2_000_000_000.0
+    assert db.claim_publications() == []
+    service.enqueue("p_1", account_ids=["acc_1"], force=True, scheduled_at=2_100_000_000.0)
+    assert db.get_publication(row["id"])["scheduled_at"] == 2_100_000_000.0
+    service.enqueue("p_1", account_ids=["acc_1"], force=True)  # 不带时间 = 不动原定时
+    assert db.get_publication(row["id"])["scheduled_at"] == 2_100_000_000.0
+
+
+def test_ops_publish_schedules_and_overrides_title(env, monkeypatch, capsys):
+    """`python -m app.cli ops publish <pid> --account ... --title ... --at ...`"""
+    from app.cli import main as cli
+
+    _install(monkeypatch, FakeAdapter())
+    assert cli.main(["ops", "publish", "p_1", "--account", "acc_1",
+                     "--title", "小米YU7到底该不该买", "--at", "2030-01-02 18:30"]) == cli.OK
+    out = json.loads(capsys.readouterr().out)
+    row = db.list_publications(project_id="p_1")[0]
+    assert row["title"] == "小米YU7到底该不该买"
+    expected = dt.datetime(2030, 1, 2, 18, 30).timestamp()
+    assert row["scheduled_at"] == expected == out["scheduled_at"]
+
+
+def test_ops_publish_rejects_bad_or_past_time(env, monkeypatch):
+    from app.cli import main as cli
+
+    _install(monkeypatch, FakeAdapter())
+    for when in ("明天 18:30", "2020-01-02 18:30"):
+        assert cli.main(["ops", "publish", "p_1", "--account", "acc_1",
+                         "--at", when]) == cli.REJECTED
+    assert db.list_publications(project_id="p_1") == []
 
 
 def test_aspect_follows_the_project_not_the_platform(env, monkeypatch):

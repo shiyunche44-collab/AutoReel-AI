@@ -152,9 +152,11 @@ from .ingest import (  # noqa: E402,F401
     _add_still,
     _thumb,
     check_logos,
+    check_people,
     download_windows,
     extract_frame,
     ingest_gallery,
+    people_queue,
     ingest_source,
     scene_cuts,
     split_segments,
@@ -220,6 +222,7 @@ from .select import (  # noqa: E402,F401
     long_take,
     near_dup_groups,
     piece_for,
+    portrait_frame,
 )
 from .cover import (  # noqa: E402,F401
     COVER_EDGE,

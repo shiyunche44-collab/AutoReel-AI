@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from ... import config, degrade
 from .. import caption_layer, final_qa
 from .. import render as render_mod
@@ -93,7 +95,11 @@ def stage_media(tl: Timeline, public: Path) -> dict[str, Any]:
                 shutil.copy2(src, dest)
         clip["src"] = name
         sources[i] = Path(src)
-        if clip["kind"] != "beat" and portrait:
+        lock = float(clip.pop("lock", -1.0))
+        if clip["kind"] != "beat" and portrait and lock >= 0:
+            _lock(clip, Path(src), public, lock)
+            n_reframed += 1
+        elif clip["kind"] != "beat" and portrait:
             _reframe(clip, Path(src), public, box, flip=n_reframed % 2 == 1)
             n_reframed += 1
             if clip.get("fit") == "blur":
@@ -103,6 +109,26 @@ def stage_media(tl: Timeline, public: Path) -> dict[str, Any]:
                      f"{len(blurred)} 刀主体太宽装不进竖屏,整幅 + 模糊铺底:第 {blurred[:12]} 刀")
     grade.apply(props, sources, public)
     return props
+
+
+def _lock(clip: dict[str, Any], src: Path, public: Path, focus: float) -> None:
+    """竖屏、窗口外有主持人的刀:窗口定在取材时算好的不带人位置(`person_crop.safe_focus`),
+    不平移、不模糊铺底。宽高比照样抽一帧量(读不到按 16:9)。"""
+    clip.update({"fit": "cover", "focus": round(focus, 3), "ar": round(16 / 9, 4)})
+    clip.pop("focus_to", None)
+    at = float(clip.get("src_in") or 0.0)
+    frame = public / f"fr_{Path(clip['src']).stem}_{int(at * 10)}.jpg"
+    if not frame.is_file():
+        proc = render_mod._run(["-y", "-v", "error", "-ss", f"{max(0.0, at):.3f}", "-i", str(src),
+                                "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "3", str(frame)],
+                               timeout=60)
+        if proc.returncode != 0 or not frame.is_file():
+            return
+    try:
+        with Image.open(frame) as im:
+            clip["ar"] = round(im.width / max(1, im.height), 4)
+    except OSError:
+        pass
 
 
 def _reframe(clip: dict[str, Any], src: Path, public: Path, box: tuple[int, int],

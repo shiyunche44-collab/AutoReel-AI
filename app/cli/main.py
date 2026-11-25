@@ -718,9 +718,27 @@ def cmd_shots_put(args: argparse.Namespace) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 # 门禁 B:审片 / 重拍 / 换刀
 # --------------------------------------------------------------------------
+def _qa_video(project_id: str, which: str) -> Path:
+    """`review --qa` 查哪个文件。auto 取成片和整片预览里较新的那个:出片后(含 recompose)
+    查成片，回到门禁 B 重出预览后查预览。曾经固定查预览，出片后拿到的是旧预览的结论。"""
+    from ..pipeline import aspect
+    from ..pipeline.edit import preview as edit_preview
+
+    paths = {"output": aspect.output_path(project_id), "preview": edit_preview.path(project_id)}
+    if which != "auto":
+        if not paths[which].is_file():
+            raise Rejected(f"没有{'成片' if which == 'output' else '整片预览'}:{paths[which].name}")
+        return paths[which]
+    have = [p for p in paths.values() if p.is_file()]
+    if not have:
+        raise Rejected("还没有成片，也没有整片预览:先 edit preview")
+    return max(have, key=lambda p: p.stat().st_mtime)  # 同时间时成片在前，取成片
+
+
 def cmd_review(args: argparse.Namespace) -> dict[str, Any]:
     """门禁 B 自审一页看全:进度、时间线体检、预览在不在 / 是不是最新、这个项目的降级。
-    `--qa` 再对预览跑逐帧 + 音频 QA,返回报告和联系表路径(用 Read 看)。"""
+    `--qa` 再跑逐帧 + 音频 QA(默认查成片和预览里较新的那个，`--qa-on` 指定),
+    返回查的是哪个文件、报告和联系表路径(用 Read 看)。"""
     import subprocess
     import sys
 
@@ -739,15 +757,13 @@ def cmd_review(args: argparse.Namespace) -> dict[str, Any]:
     out["preview"] = edit_preview.status(args.project)
     out["degradations"] = degrade.recent(20, project_id=args.project)
     if args.qa:
-        video = edit_preview.path(args.project)
-        if not video.is_file():
-            raise Rejected("还没有整片预览:先 edit preview")
+        video = _qa_video(args.project, args.qa_on)
         proc = subprocess.run(
             [sys.executable, str(config.BASE_DIR / "scripts" / "review_render.py"), args.project,
              "--artifact", video.name], capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=1800)
         qa_dir = config.project_dir(args.project) / "_render" / "qa"
-        out["qa"] = {"failed": proc.returncode != 0,
+        out["qa"] = {"video": video.name, "failed": proc.returncode != 0,
                      "report": str(qa_dir / "qa_report.md"),
                      "sheets": sorted(str(p) for p in (qa_dir / "sheets").glob("*.jpg")),
                      "summary": proc.stdout.strip().splitlines()[-12:],
@@ -1097,7 +1113,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     rv = with_pid(add("review", cmd_review, "门禁 B 审片:进度、体检、预览、降级"))
     rv.add_argument("--qa", action="store_true",
-                    help="对整片预览跑逐帧 + 音频 QA(scripts/review_render.py,较慢)")
+                    help="跑逐帧 + 音频 QA(scripts/review_render.py,较慢)")
+    rv.add_argument("--qa-on", choices=("auto", "output", "preview"), default="auto",
+                    help="QA 查哪个文件:auto=成片和预览里较新的(默认)")
     rr = with_pid(add("rerender", cmd_rerender, "门禁 B 重拍这几拍"))
     rr.add_argument("beats", type=int, nargs="+")
     with_pid(add("cuts", cmd_cuts, "剪辑 v2 的刀与候选"))

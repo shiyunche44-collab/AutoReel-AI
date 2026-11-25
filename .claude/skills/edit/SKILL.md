@@ -24,7 +24,7 @@ python -m app.cli edit unpin <pid> 5:1                # 放开,回到自动取�
 python -m app.cli edit preview <pid>                  # 当场渲整片预览(几分钟,Bash 后台跑)
 python -m app.cli edit still <pid> --at 12.5 --at 30  # 只出这几个时刻的单帧(几秒)→ Read 看图
 python -m app.cli edit studio <pid>                   # Remotion Studio 打开时间线(调动画 / 版式用,只读)
-python -m app.cli review <pid> [--qa]                 # 一页看全;--qa 出逐帧联系表 + 音频检查
+python -m app.cli review <pid> [--qa]                 # 一页看全;--qa 出逐帧联系表 + 音频检查(查成片和预览里较新的,`qa.video` 写着查的哪个)
 ```
 批量改动用 `put` 一次提交：每钉选一次都要重编一遍时间线。钉选全部改完，再跑一次 `preview`。只想确认某几处（叠字、章节卡、竖屏裁切）用 `still` 抽帧，不必渲整片。
 
